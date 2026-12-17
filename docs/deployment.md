@@ -5,7 +5,7 @@ each deletes backups of the other. Give them another `prefix` or `path`.
 
 ## Docker
 
-As in the [README](../README.md#start-with-docker). A few more things:
+As in the [README](../README.md#your-first-backup). A few more things:
 
 - **Linux, and `id -u` doesn't print 1000?** Pulih has the number 1000 in the container and must read
   your files: `sudo chown -R 1000 .`

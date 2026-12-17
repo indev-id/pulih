@@ -1,0 +1,13 @@
+# Pulih
+
+> Command-line tool that makes encrypted backups of databases, S3 buckets and files on a schedule, stores them in S3, in folders and on SSH servers at the same time, and restores them with one command. One YAML file. Runs in Docker, on Kubernetes or as a systemd service. There is no release yet: build it from source or with Docker.
+
+## Docs
+
+- [AI guide](https://raw.githubusercontent.com/indev-id/pulih/main/docs/ai-guide.md): rules and procedure for setting up Pulih. Read this first.
+- [README](https://raw.githubusercontent.com/indev-id/pulih/main/README.md): overview, installation and the first backup
+- [Configuration](https://raw.githubusercontent.com/indev-id/pulih/main/docs/configuration.md): every source, storage and setting
+- [Deployment](https://raw.githubusercontent.com/indev-id/pulih/main/docs/deployment.md): Docker, Kubernetes and systemd
+- [Restore](https://raw.githubusercontent.com/indev-id/pulih/main/docs/restore.md): also on a new computer, or without Pulih
+- [A whole server](https://raw.githubusercontent.com/indev-id/pulih/main/docs/server.md): what to save, and how to build it again
+- [Security](https://raw.githubusercontent.com/indev-id/pulih/main/docs/security.md): what is protected, and what isn't

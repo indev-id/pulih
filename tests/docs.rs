@@ -44,6 +44,7 @@ fn links_between_documents() {
         "README.md",
         "CONTRIBUTING.md",
         "SECURITY.md",
+        "docs/ai-guide.md",
         "docs/configuration.md",
         "docs/deployment.md",
         "docs/restore.md",
@@ -68,7 +69,7 @@ fn links_between_documents() {
                 let text = std::fs::read_to_string(target).unwrap();
                 let found = text.lines().filter(|l| l.starts_with('#')).any(|l| {
                     let title = l.trim_start_matches('#').trim().to_lowercase();
-                    title.replace(' ', "-").replace(',', "") == anchor
+                    title.replace(' ', "-").replace([',', '\''], "") == anchor
                 });
                 assert!(found, "{name}: {link}");
             }

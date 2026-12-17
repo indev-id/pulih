@@ -619,12 +619,21 @@ fn restore(config: &Config, which: &Which, key: &Key, options: &Options, yes: bo
     let target = restore::target(config, &found, options.to)?;
     let m = &found.manifest;
     let made = m.created_at.with_timezone(&config.zone()?);
-    eprintln!("Restore  {} ({}, {})", m.id, m.kind, text::size(m.size));
-    eprintln!("Made     {}", made.format("%Y-%m-%d %H:%M %Z"));
-    eprintln!("From     {}", found.storage_name);
-    eprintln!("To       {}", target.describe());
+    let paint = Paint::stderr();
+    let label = |text| paint.color(Color::Dim, text);
+    let id = paint.color(Color::Bold, &m.id);
+    eprintln!(
+        "{}  {id} ({}, {})",
+        label("Restore"),
+        m.kind,
+        text::size(m.size)
+    );
+    eprintln!("{}     {}", label("Made"), made.format("%Y-%m-%d %H:%M %Z"));
+    eprintln!("{}     {}", label("From"), found.storage_name);
+    eprintln!("{}       {}", label("To"), target.describe());
     if options.overwrite {
-        eprintln!("\nThis replaces what is there now.");
+        let text = "This replaces what is there now.";
+        eprintln!("\n{}", paint.color(Color::Yellow, text));
     }
     if !yes {
         if !io::stdin().is_terminal() {
@@ -638,9 +647,9 @@ fn restore(config: &Config, which: &Which, key: &Key, options: &Options, yes: bo
         }
     }
     for warning in restore::run(config, &found, &keys, &target, options)? {
-        eprintln!("warning: {warning}");
+        eprintln!("{} {warning}", paint.color(Color::Yellow, "warning:"));
     }
-    eprintln!("\nRestored.");
+    eprintln!("\n{}", paint.color(Color::Green, "Restored."));
     Ok(())
 }
 
