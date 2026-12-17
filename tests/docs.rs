@@ -16,9 +16,10 @@ fn configuration_examples() {
     let all = [
         include_str!("../README.md"),
         include_str!("../docs/configuration.md"),
+        include_str!("../docs/server.md"),
     ];
     let blocks: Vec<&str> = all.into_iter().flat_map(blocks).collect();
-    assert_eq!(blocks.len(), 13);
+    assert_eq!(blocks.len(), 15);
     for block in blocks {
         // Files with secrets do not exist here.
         let block = block.replace("${file:/run/secrets/", "${");
@@ -47,6 +48,7 @@ fn links_between_documents() {
         "docs/deployment.md",
         "docs/restore.md",
         "docs/security.md",
+        "docs/server.md",
     ] {
         let file = root.join(name);
         let text = std::fs::read_to_string(&file).unwrap();

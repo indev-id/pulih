@@ -29,6 +29,9 @@ Pulih downloads the backup, checks it completely, and only then starts.
 | PostgreSQL, one database | Everything is as it was | Replaces what is in the backup, and leaves other tables alone |
 | PostgreSQL, all databases | A part is restored | Not possible. Use a new, empty server |
 | MySQL, MongoDB | A part is restored | Replaces what is in the backup |
+| ClickHouse, Elasticsearch | A part is restored | Replaces the tables or indices that are in the backup |
+| Consul, Vault | Everything is as it was | Always needed, because it replaces everything |
+| RabbitMQ | A part is restored | Adds to what is there |
 | Redis | A part is restored | Empties the server first |
 | SQLite | Everything is as it was | Replaces the file |
 | Files, S3 | A part is restored | Replaces the same names, and leaves others alone |
@@ -41,6 +44,16 @@ pulih restore shop-db --to postgres://me@localhost/test -- --no-owner --no-privi
 ```
 
 **All databases of PostgreSQL:** the user you connect with keeps the password of the new server.
+
+**Vault:** afterwards, unseal it with the keys of the old server. For another one, put its token into the
+URL: `--to https://:TOKEN@vault-2:8200`.
+
+**etcd** only takes a snapshot back while it is stopped. Get the file with `pulih download`, and run this
+on every member, with the options of your cluster:
+
+```bash
+etcdutl snapshot restore kubernetes.snapshot --data-dir /var/lib/etcd-new
+```
 
 **Redis:** if the server is too old for a data type, use `pulih download` and start a server with the
 file as `dump.rdb`.
@@ -62,6 +75,11 @@ You need the private key and access to the storage. Nothing else: no history, no
 | PostgreSQL | `.dump` | `pg_restore --dbname=shop shop.dump` |
 | PostgreSQL, all databases | `.sql` | `psql -f all.sql postgres` |
 | MySQL | `.sql` | `mariadb shop < shop.sql` |
+| ClickHouse | `.sql` | `clickhouse-client --insert_allow_materialized_columns=1 --queries-file=stats.sql` |
+| Consul | `.tgz` | `consul snapshot restore consul.tgz` |
+| Vault | `.tgz` | `vault operator raft snapshot restore -force vault.tgz` |
+| RabbitMQ | `.json` | `rabbitmqctl import_definitions queues.json` |
+| Elasticsearch | `.ndjson` | The documents are in the format of `_bulk`, after the definitions of the indices |
 | MongoDB | `.archive` | `mongorestore --archive=shop.archive` |
 | Redis | `.rdb` | Start Redis with it as `dump.rdb` |
 | SQLite | `.db` | Use it as it is |

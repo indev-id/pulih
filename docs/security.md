@@ -11,7 +11,8 @@ What protects your backups, and what doesn't. To report a problem, see [SECURITY
 | Somebody breaks into the server | The server can make backups without the [private key](#the-private-key) |
 | Stolen keys are used to delete all backups | [Object lock](#object-lock) in S3 |
 | A file is damaged or replaced | A SHA-256 checksum, the authentication of age, and a comparison with the history on the server |
-| Somebody listens, or plays the storage | `https://` is required outside private networks, and SSH servers must be known |
+| Somebody puts a backup without encryption into the storage | It is refused as long as encryption is on |
+| Somebody listens, or plays the storage | `https://` is required outside private networks, and SSH servers must be known. `pulih check` warns when a database is reached over the internet without encryption |
 | Passwords leak | They go to other programs through the environment, not through arguments, and are removed from messages and logs |
 | A mistake deletes good backups | Old backups go only after a new one is stored, never the newest, and not when the new one shrank suddenly |
 | A restore destroys data | The backup is checked completely first, and a target with data is refused without `--overwrite` |
@@ -21,7 +22,19 @@ What protects your backups, and what doesn't. To report a problem, see [SECURITY
 ## The private key
 
 Whoever has `pulih.key` can read all backups. If it is lost, they are lost too. Keep it in a password
-manager, and one more copy on paper or offline.
+manager, and one more copy on paper or offline. `pulih init` and `pulih keygen` show how, for example:
+
+```bash
+op document create pulih.key --title 'Pulih backup key'
+```
+
+```bash
+vault kv put secret/pulih key=@pulih.key
+```
+
+They never print the key itself, because output often ends up in a log. Two things to avoid: a copy
+only inside the Vault that Pulih backs up, which you couldn't open after losing it, and a copy next to
+the backups. To see whether a copy is good, run `pulih check --key COPY`.
 
 The safest way is to take it off the server: remove `key_file` from `pulih.yaml`, and delete the file
 after you have copied it. Backups still work. To restore, bring it with `--key`. `pulih verify` then

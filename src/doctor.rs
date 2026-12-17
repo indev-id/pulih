@@ -92,10 +92,10 @@ fn encryption(config: &Config, keys: &Keys) -> Result<String> {
     sealer.write_all(b"pulih")?;
     let (sealed, _) = sealer.finish()?;
     let mut text = String::new();
-    crypt::open(&sealed[..], keys)
+    crypt::open(&sealed[..], keys, true)
         .context("the private key does not fit the public key")?
         .read_to_string(&mut text)?;
-    Ok("on, and the private key fits".into())
+    Ok("on, and the private key fits. Keep a copy of it away from this computer".into())
 }
 
 /// Writes, reads and deletes a small file.
@@ -130,6 +130,29 @@ fn storage_works(
     Ok(format!("works, {}", storage.describe("")))
 }
 
+/// A disk that is too full is better noticed now than at night.
+fn space(config: &Config) -> Option<String> {
+    let state = State::open(&config.data_dir).ok()?;
+    let largest = config
+        .backups
+        .keys()
+        .filter_map(|name| state.last_good(name).ok()?)
+        .map(|run| run.size)
+        .max()?;
+    let folder = config.work_dir();
+    let disk = rustix::fs::statvfs(&folder).ok()?;
+    let free = disk.f_bavail.saturating_mul(disk.f_frsize);
+    (free < largest + largest / 4).then(|| {
+        format!(
+            "only {} are free in {}, and the largest backup needs {}. Set `work_dir` to a bigger \
+             disk",
+            crate::text::size(free),
+            folder.display(),
+            crate::text::size(largest)
+        )
+    })
+}
+
 fn warnings(config: &Config, path: &Path) -> Vec<String> {
     let mut all = Vec::new();
     let open =
@@ -145,6 +168,7 @@ fn warnings(config: &Config, path: &Path) -> Vec<String> {
     if open(path, 0o002) {
         all.push(format!("every user here can change {}", path.display()));
     }
+    all.extend(space(config));
     let mut only_here = Vec::new();
     for (name, backup) in &config.backups {
         let places = config.destinations(backup);
@@ -153,6 +177,21 @@ fn warnings(config: &Config, path: &Path) -> Vec<String> {
             .all(|p| matches!(config.storage[*p], Destination::Local(_)))
         {
             only_here.push(name.as_str());
+        }
+        if let Some(text) = backup.source.exposed() {
+            all.push(format!("{name}: {text}"));
+        }
+        if let Source::Files(source) = &backup.source {
+            for place in &places {
+                if let Destination::Local(target) = &config.storage[*place]
+                    && source.contains(&target.path)
+                {
+                    all.push(format!(
+                        "{name} saves the folder of the storage {place}, so every backup has all \
+                         older ones. Add it to `exclude`"
+                    ));
+                }
+            }
         }
         if let Source::S3(source) = &backup.source {
             for place in places {

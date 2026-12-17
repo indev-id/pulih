@@ -4,7 +4,8 @@
 
 The first version:
 
-- Backups of PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, SQLite, S3 buckets, files, and the
+- Backups of PostgreSQL, MySQL, MariaDB, MongoDB, ClickHouse, Elasticsearch, OpenSearch, Redis, Valkey,
+  SQLite, etcd, Consul, Vault, RabbitMQ, S3 buckets, files with their ACLs and attributes, and the
   output of any command
 - Storage in S3, in folders and on servers with SSH, all at the same time
 - Encryption with age and post-quantum keys. The private key isn't needed to make backups

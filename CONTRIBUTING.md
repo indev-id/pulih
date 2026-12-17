@@ -28,6 +28,14 @@ Back up real servers, destroy their data, restore it and compare. It needs only 
 sh tests/lab/run.sh
 ```
 
+```bash
+sh tests/lab/services.sh
+```
+
+```bash
+sh tests/lab/server.sh
+```
+
 The same for the Helm chart, in a real Kubernetes inside Docker. It also needs Helm:
 
 ```bash

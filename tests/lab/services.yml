@@ -1,0 +1,88 @@
+# Servers that Pulih reaches over HTTP. See services.sh.
+name: pulih-services
+
+x-ready: &ready { interval: 2s, timeout: 10s, retries: 90 }
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8-alpine
+    environment: { CLICKHOUSE_PASSWORD: "p@ss:w/rd" }
+    healthcheck: { <<: *ready, test: [CMD, wget, -q, -O-, "http://127.0.0.1:8123/ping"] }
+  elasticsearch:
+    image: elasticsearch:8.19.0
+    environment:
+      discovery.type: single-node
+      xpack.security.http.ssl.enabled: "false"
+      ELASTIC_PASSWORD: secret
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    healthcheck: { <<: *ready, test: [CMD, curl, -sf, -u, "elastic:secret", "http://localhost:9200/_cluster/health?wait_for_status=yellow"] }
+  opensearch:
+    image: opensearchproject/opensearch:2
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    healthcheck: { <<: *ready, test: [CMD, curl, -sf, "http://localhost:9200/_cluster/health?wait_for_status=yellow"] }
+  certificates:
+    image: alpine/openssl
+    user: "0"
+    entrypoint: [sh, -euc]
+    command:
+      - |
+        cd /certs
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj /CN=lab \
+            -addext keyUsage=critical,keyCertSign -keyout ca.key -out ca.crt
+        for name in etcd client; do
+            openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=$$name -keyout $$name.key -out $$name.csr
+            printf 'subjectAltName=DNS:etcd,DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\n' > ext
+            openssl x509 -req -in $$name.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -extfile ext -out $$name.crt
+        done
+        chmod 644 *
+    volumes: ["certs:/certs"]
+  etcd:
+    image: quay.io/coreos/etcd:v3.6.5
+    depends_on: { certificates: { condition: service_completed_successfully } }
+    command:
+      - etcd
+      - --listen-client-urls=https://0.0.0.0:2379
+      - --advertise-client-urls=https://etcd:2379
+      - --client-cert-auth
+      - --trusted-ca-file=/certs/ca.crt
+      - --cert-file=/certs/etcd.crt
+      - --key-file=/certs/etcd.key
+    environment:
+      ETCDCTL_ENDPOINTS: https://localhost:2379
+      ETCDCTL_CACERT: /certs/ca.crt
+      ETCDCTL_CERT: /certs/client.crt
+      ETCDCTL_KEY: /certs/client.key
+    volumes: ["certs:/certs:ro", "work:/work"]
+    healthcheck: { <<: *ready, test: [CMD, etcdctl, endpoint, health] }
+  consul:
+    image: hashicorp/consul:1.21
+    command: agent -server -bootstrap-expect=1 -client=0.0.0.0 -hcl='acl { enabled = true  default_policy = "deny"  tokens { initial_management = "00000000-0000-0000-0000-000000000001" } }'
+    environment: { CONSUL_HTTP_TOKEN: 00000000-0000-0000-0000-000000000001 }
+    healthcheck: { <<: *ready, test: [CMD, consul, kv, put, ready, "yes"] }
+  vault:
+    image: openbao/openbao:2
+    command: server
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+      BAO_LOCAL_CONFIG: >-
+        {"storage": {"raft": {"path": "/openbao/file", "node_id": "a"}}, "listener": {"tcp": {"address": "0.0.0.0:8200", "tls_disable": true}},
+        "api_addr": "http://vault:8200", "cluster_addr": "http://vault:8201", "disable_mlock": true}
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment: { RABBITMQ_DEFAULT_USER: me, RABBITMQ_DEFAULT_PASS: "p@ss" }
+    healthcheck: { <<: *ready, test: [CMD, wget, -q, -O-, "http://127.0.0.1:15672/"] }
+  pulih:
+    image: ${PULIH_IMAGE:-pulih}
+    entrypoint: [sleep, infinity]
+    init: true
+    healthcheck: { test: ["CMD", "true"], interval: 1s } # it only sleeps
+    user: "0" # the volume belongs to root
+    working_dir: /work
+    environment: { PULIH_CONFIG: /work/pulih.yaml, VAULT_TOKEN_FILE: /work/token }
+    volumes: ["./services.yaml:/lab.yaml:ro", "certs:/certs:ro", "work:/work"]
+
+volumes: { certs: {}, work: {} }

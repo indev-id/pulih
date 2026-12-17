@@ -246,9 +246,7 @@ impl Config {
             destination.paths().into_iter().for_each(fix);
         }
         for backup in self.backups.values_mut() {
-            if let Source::Sqlite(sqlite) = &mut backup.source {
-                fix(&mut sqlite.path);
-            }
+            backup.source.paths().into_iter().for_each(fix);
         }
     }
 

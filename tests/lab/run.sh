@@ -227,7 +227,17 @@ refuses "a damaged backup" "damaged" pulih verify any
 refuses "a damaged backup is not restored" "damaged" pulih restore any --yes
 on pulih sh -c 'cp /work/good /backups/any/*.age; sed -i "s/\"sha256\": \"..../\"sha256\": \"0000/" /backups/any/*.json'
 refuses "a changed description" "Somebody may have changed it" pulih restore any --yes
-on pulih sh -c 'cd /work && pulih keygen other >/dev/null'
+# Somebody who can write to the storage, but has no key.
+on ssh sh -c 'echo "any evil" | zstd -c' | on pulih sh -c '
+    cd /backups/any && rm ./* && id=any-20991231T000000Z && cat > $id.txt.zst
+    sum=$(sha256sum $id.txt.zst | cut -c1-64)
+    echo "{\"format\": 1, \"id\": \"$id\", \"backup\": \"any\", \"tags\": [], \"kind\": \"command\", \"extension\": \"txt\",
+        \"created_at\": \"2099-12-31T00:00:00Z\", \"seconds\": 1, \"size\": $(stat -c %s $id.txt.zst), \"original_size\": 9, \"sha256\": \"$sum\",
+        \"encrypted\": false, \"server\": \"x\", \"pulih_version\": \"1\", \"warnings\": []}" > $id.json'
+refuses "a planted backup without encryption" "Somebody may have put it there" pulih restore any --yes
+on pulih sh -c 'cd /backups/any && sed -i "s/\"encrypted\": false/\"encrypted\": true/" ./*.json && mv ./*.zst "$(ls ./*.zst).age"'
+refuses "a planted backup that only claims to be encrypted" "it should be" pulih restore any --yes
+on pulih sh -c 'rm /backups/any/*; cd /work && pulih keygen other >/dev/null'
 refuses "another key" "another one" pulih verify pg --key /work/other.key
 before=$(pulih list pg --json | grep -c '"id"')
 for _ in 1 2 3; do sleep 1; pulih backup pg >/dev/null 2>&1; done

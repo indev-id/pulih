@@ -81,12 +81,17 @@ pub fn run(config: &Config, keys: &Keys) -> Result<()> {
     let (done, finished) = mpsc::channel::<&str>();
     let mut running: HashSet<&str> = HashSet::new();
     let mut pinged: Option<Instant> = None;
+    let mut noted: Option<Instant> = None;
     thread::scope(|scope| -> Result<()> {
         while !stop::stopped() {
             while let Ok(name) = finished.try_recv() {
                 running.remove(name);
             }
-            state.note("heartbeat")?;
+            // Every write wears a small disk, so not more often than needed.
+            if noted.is_none_or(|at| at.elapsed() > Duration::from_secs(30)) {
+                noted = Some(Instant::now());
+                state.note("heartbeat")?;
+            }
             if let Some(url) = &config.ping_url
                 && pinged.is_none_or(|at| at.elapsed() > Duration::from_secs(60))
             {
@@ -152,7 +157,7 @@ fn verify_all(config: &Config, keys: &Keys, state: &State) {
         let _ = state.note("heartbeat");
         let check = || {
             let found = catalog::find(config, name, None)?;
-            verify::verify(&found, keys, state)
+            verify::verify(&found, config, keys, state)
         };
         match check() {
             Ok(result) => log!("{name}: verified: {result}"),

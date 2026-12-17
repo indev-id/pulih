@@ -15,13 +15,14 @@ as you like, and tells you when one fails.
   ✗ blog-db: the server does not answer
 ```
 
-- **Backs up** PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, SQLite, S3 buckets, files and
-  folders, and the output of [any command](docs/configuration.md#any-command)
+- **Backs up** PostgreSQL, MySQL, MariaDB, MongoDB, ClickHouse, Elasticsearch, OpenSearch, Redis,
+  Valkey, SQLite, etcd, Consul, Vault, RabbitMQ, S3 buckets, files and folders, and the output of
+  [any command](docs/configuration.md#any-command)
 - **Stores** in S3 (Amazon, R2, B2, MinIO and others), in a folder or mounted disk, and on any server
   with SSH. In all of them at once, if you like
 - **Safe**: encrypted before it leaves, with a key that the server doesn't need to have.
   [All layers](docs/security.md)
-- **Light**: one program of 11 MB. It used 22 MB of memory to back up 1.5 GB
+- **Light**: one program of 12 MB. A backup of 1.5 GB used 10 MB of memory, and 40 MB when it went to S3
 - **No lock-in**: every backup also opens with the standard tools
   [`age` and `zstd`](docs/restore.md#without-pulih)
 
@@ -41,7 +42,8 @@ docker run --rm -v "$PWD:/etc/pulih" -w /etc/pulih indevid/pulih init
 
 On Linux, if `id -u` doesn't print 1000, run `sudo chown 1000 .` first.
 
-**Copy `pulih.key` to your password manager now.** Without it, nobody can open the backups.
+**Copy `pulih.key` to your password manager now**, as the command tells you. Without it, nobody can
+open the backups.
 
 **2. Say what to back up, and where to**, in `pulih.yaml`:
 
@@ -159,11 +161,11 @@ backups:
   hundreds of gigabytes, use restic, or the replication of your S3 provider
 - **No point-in-time recovery.** You can go back to a backup, not to any second. Use pgBackRest or
   WAL-G next to it if you need that
-- **No disk images.** To back up a consistent state of files, take an LVM or ZFS snapshot in a
-  [hook](docs/configuration.md#hooks)
+- **No bootable copy of a system.** But you can [back up a whole server](docs/server.md) and put it on
+  a new one, or save the image of a volume
 
 Pulih is at 0.x: commands and configuration can still [change](CHANGELOG.md).
 
 [Configuration](docs/configuration.md) · [Deployment](docs/deployment.md) ·
-[Restore](docs/restore.md) · [Security](docs/security.md) · [Contributing](CONTRIBUTING.md) ·
+[Restore](docs/restore.md) · [Whole server](docs/server.md) · [Security](docs/security.md) · [Contributing](CONTRIBUTING.md) ·
 [GPL-3.0-or-later](LICENSE)

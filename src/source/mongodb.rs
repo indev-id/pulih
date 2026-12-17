@@ -62,6 +62,21 @@ impl Config {
         self.parts().map(drop)
     }
 
+    /// Whether something in between could listen.
+    pub fn exposed(&self) -> bool {
+        self.parts().is_ok_and(|p| {
+            let encrypted = p.scheme == "mongodb+srv"
+                || p.options.contains("tls=true")
+                || p.options.contains("ssl=true");
+            let far = |host: &str| {
+                let end = host.rfind(':').filter(|_| !host.ends_with(']'));
+                let name = end.map_or(host, |end| &host[..end]);
+                !crate::http::is_private_host(name.trim_matches(['[', ']']))
+            };
+            !encrypted && p.hosts.split(',').any(far)
+        })
+    }
+
     pub fn database(&self) -> Option<String> {
         let parts = self.parts().ok()?;
         Some(parts.database.to_string()).filter(|d| !d.is_empty())

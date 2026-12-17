@@ -38,6 +38,23 @@ backups:
     source: {type: redis, url: "rediss://:secret@redis:6379"}
   app:
     source: {type: sqlite, path: /srv/app/app.db}
+  stats:
+    source: {type: clickhouse, url: "https://me:secret@clickhouse:8443/stats"}
+  search:
+    source: {type: elasticsearch, url: "https://me:secret@search:9200", indices: ["shop-*"]}
+  kubernetes:
+    source:
+      type: etcd
+      url: https://127.0.0.1:2379
+      ca_file: /etc/kubernetes/pki/etcd/ca.crt
+      cert_file: /etc/kubernetes/pki/etcd/healthcheck-client.crt
+      key_file: /etc/kubernetes/pki/etcd/healthcheck-client.key
+  secrets:
+    source: {type: vault, url: "https://vault:8200", token: "${VAULT_TOKEN}"}
+  services:
+    source: {type: consul, url: "https://consul:8501", token: "${CONSUL_TOKEN}"}
+  queues:
+    source: {type: rabbitmq, url: "https://admin:secret@rabbitmq:15671"}
   uploads:
     source: {type: files, paths: [/srv/uploads], exclude: ["*.tmp", "**/node_modules"]}
   photos:
@@ -51,7 +68,13 @@ backups:
 | `mongodb` | `mongo` | One database, or all when the URL names none | `mongodump`, `mongorestore` |
 | `redis` | `valkey` | Every database of the server | Nothing. The user needs the right to `SYNC` |
 | `sqlite` | | One file, also while it is in use | Nothing |
-| `files` | `folder`, `snapshot` | Files and folders with their permissions and links | Nothing |
+| `clickhouse` | | One database, or all when the URL names none: tables, views and dictionaries | Nothing. The HTTP port, not the native one |
+| `elasticsearch` | `opensearch` | Indices with settings, mappings, aliases and documents. All, or those in `indices` | Nothing. A login, or `api_key` |
+| `etcd` | | Everything, such as the state of Kubernetes | Nothing |
+| `consul` | | Everything: keys, services, rules | Nothing. A `token` with management rights |
+| `vault` | `openbao` | Everything, still sealed. Only with the raft storage | Nothing. A `token` that may read `sys/storage/raft/snapshot` |
+| `rabbitmq` | | Users, queues, exchanges and policies, but **no messages** | Nothing. The management plugin, and an administrator |
+| `files` | `folder`, `snapshot` | Files and folders with their permissions, links, ACLs and attributes. `one_filesystem: true` leaves out what is mounted inside | Nothing |
 | `s3` | | Every object with its content type and metadata | Nothing. The same settings as [S3 storage](#s3) |
 | `command` | | What a program prints | That program |
 
@@ -80,11 +103,15 @@ backups:
 - Files are read one after the other. If programs change them meanwhile, take a snapshot in a
   [hook](#hooks).
 - Every backup of a bucket is complete, so a large one costs time and traffic.
+- ClickHouse and Elasticsearch are read table after table, and index after index. What changes
+  meanwhile may be in one and not in the other. For many terabytes, use their own backups to S3.
+- Elasticsearch: data streams, templates and users aren't saved. You get a warning about data streams.
+- All that are reached over `https://` take a `ca_file`, if their certificate isn't a public one.
 
 ### Any command
 
-For everything else, such as etcd, LDAP or a hosted service. `restore` gets the backup on its
-standard input.
+For everything else, such as LDAP, files on another server, or a hosted service. `restore` gets the
+backup on its standard input.
 
 ```yaml
 storage:
@@ -97,7 +124,16 @@ backups:
       run: [slapcat, -n, "1"]
       restore: [slapadd, -n, "1"]
       extension: ldif
+  other-server:
+    source:
+      type: command
+      run: [ssh, web-2, "tar -C /srv -c uploads"]
+      extension: tar
 ```
+
+**A whole server:** see [its own page](server.md).
+
+**Docker volumes:** mount them into the container of Pulih, read-only, and save them as `files`.
 
 ## Storage
 

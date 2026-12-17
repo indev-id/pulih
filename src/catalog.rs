@@ -2,16 +2,18 @@
 //! computer needs only the configuration and the key to find and restore everything.
 
 use crate::config::{Config, check_name};
-use crate::storage::{Entry, Storage};
+use crate::storage::Storage;
 use crate::text::clean;
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::thread;
 
 const FORMAT: u32 = 1;
 const TIME: &str = "%Y%m%dT%H%M%SZ";
+/// Descriptions that are read at the same time. Each is a request, and there can be hundreds.
+const TOGETHER: usize = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
@@ -94,7 +96,9 @@ impl Manifest {
             bail!("made by a newer version of Pulih");
         }
         let time = parse_id(&self.id).filter(|(b, _)| *b == backup);
-        if time.is_none() || self.backup != backup || format!("{}.json", self.id) != name {
+        // A wrong time could make retention delete the real backups.
+        let right = time.is_some_and(|(_, t)| t.timestamp() == self.created_at.timestamp());
+        if !right || self.backup != backup || format!("{}.json", self.id) != name {
             bail!("its content does not match its name");
         }
         if self.extension.is_empty() || !self.extension.chars().all(|c| c.is_ascii_alphanumeric()) {
@@ -107,6 +111,7 @@ impl Manifest {
             *text = clean(text, &[]);
         }
         self.group = self.group.map(|g| clean(&g, &[]));
+        self.database = self.database.map(|d| clean(&d, &[]));
         Ok(self)
     }
 }
@@ -114,12 +119,7 @@ impl Manifest {
 pub fn read(storage: &dyn Storage, backup: &str, name: &str) -> Result<Manifest> {
     let key = format!("{backup}/{name}");
     let work = || -> Result<Manifest> {
-        let mut text = String::new();
-        storage
-            .read(&key, 0)?
-            .take(1 << 20)
-            .read_to_string(&mut text)?;
-        serde_json::from_str::<Manifest>(&text)?.checked(backup, name)
+        serde_json::from_str::<Manifest>(&storage.text(&key)?)?.checked(backup, name)
     };
     work().with_context(|| format!("cannot read {}", storage.describe(&key)))
 }
@@ -127,7 +127,6 @@ pub fn read(storage: &dyn Storage, backup: &str, name: &str) -> Result<Manifest>
 /// What a storage has of one backup, newest first.
 pub struct Listing {
     pub manifests: Vec<Manifest>,
-    pub files: Vec<Entry>,
     /// Descriptions that could not be read.
     pub broken: Vec<anyhow::Error>,
 }
@@ -135,18 +134,31 @@ pub struct Listing {
 pub fn list(storage: &dyn Storage, backup: &str) -> Result<Listing> {
     let files = storage.files(backup)?;
     let (mut manifests, mut broken) = (Vec::new(), Vec::new());
-    for file in files.iter().filter(|f| f.name.ends_with(".json")) {
-        match read(storage, backup, &file.name) {
-            Ok(manifest) => manifests.push(manifest),
-            Err(e) => broken.push(e),
+    let names: Vec<&str> = files
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    for group in names.chunks(TOGETHER) {
+        let results = thread::scope(|scope| {
+            let tasks: Vec<_> = group
+                .iter()
+                .map(|name| scope.spawn(|| read(storage, backup, name)))
+                .collect();
+            tasks
+                .into_iter()
+                .map(|t| t.join().unwrap_or_else(|_| bail!("cannot read {backup}")))
+                .collect::<Vec<_>>()
+        });
+        for result in results {
+            match result {
+                Ok(manifest) => manifests.push(manifest),
+                Err(e) => broken.push(e),
+            }
         }
     }
     manifests.sort_by_key(|m| std::cmp::Reverse(m.created_at));
-    Ok(Listing {
-        manifests,
-        files,
-        broken,
-    })
+    Ok(Listing { manifests, broken })
 }
 
 /// A backup, and one place where it is.
@@ -313,6 +325,7 @@ mod tests {
         let good = || {
             let mut m = Manifest::new(id.into(), "a");
             m.extension = "dump".into();
+            m.created_at = "2026-12-17T02:00:00.5Z".parse().unwrap();
             m
         };
         assert_eq!(
@@ -324,6 +337,9 @@ mod tests {
         assert!(bad.checked("a", &name).is_err());
         assert!(good().checked("b", &name).is_err());
         assert!(good().checked("a", "other.json").is_err());
+        let mut moved = good();
+        moved.created_at = "2036-12-17T02:00:00Z".parse().unwrap();
+        assert!(moved.checked("a", &name).is_err());
         let mut newer = good();
         newer.format = 2;
         assert!(newer.checked("a", &name).is_err());
