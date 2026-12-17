@@ -14,7 +14,7 @@ categories = ["command-line-utilities"]
 [dependencies]
 age = "0.13"
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
