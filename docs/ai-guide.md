@@ -69,8 +69,8 @@ Prompt to start with:
   `pulih check --key COPY`.
 - `pulih test-notify` worked, and the user saw the message.
 - One backup was restored into an empty target, or the user decided to do it later.
-- The user knows `pulih status` and `pulih restore NAME`, and what Pulih
-  [doesn't do](../README.md#what-it-doesnt-do).
+- The user knows `pulih status` and `pulih restore NAME`, and
+  [when another tool fits better](../README.md#is-it-right-for-you).
 
 ## Reading the results
 

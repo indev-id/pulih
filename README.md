@@ -256,15 +256,19 @@ backups:
 
 </details>
 
-## What it doesn't do
+## Is it right for you?
 
-We'd rather tell you now:
+**Yes, if** you run an app with a few databases and some files, and want them safe every night without
+thinking about it. Each backup is complete and stands on its own, so a restore never depends on an older
+one. That is on purpose: it keeps the day you need it simple.
 
-- **No incremental backups.** Every run stores everything again. For hundreds of gigabytes of files,
-  use [restic](https://restic.net)
-- **No point-in-time recovery.** You go back to a backup, not to any second. Use
-  [pgBackRest](https://pgbackrest.org) or WAL-G next to it if you need that
-- **No bootable copy of a system.** But you can put [a whole server](docs/server.md) onto a new one
+For some jobs, another tool fits better, alone or next to Pulih:
+
+| You need | Use |
+| --- | --- |
+| Only the changes saved, for hundreds of gigabytes of files | [restic](https://restic.net) |
+| To go back to any second, not only to the last backup | [pgBackRest](https://pgbackrest.org) for PostgreSQL |
+| An exact copy of a machine that boots by itself | The snapshots of your cloud provider or Proxmox. Pulih can [rebuild a server](docs/server.md) on a fresh install |
 
 Pulih is at 0.x: it works, and [real servers are destroyed and restored](CONTRIBUTING.md#check-your-change)
 for every change, but commands and configuration can still [change](CHANGELOG.md).
