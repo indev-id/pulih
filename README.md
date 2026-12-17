@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/indev-id/pulih"><img src="assets/brand/banner.png" alt="Pulih by Indev. Encrypted backups of your databases and files. One command brings them back. From Developer to Developer." width="100%"></a>
+  <a href="https://github.com/indev-id/pulih"><img src="assets/brand/banner.png" alt="Pulih by Indev. Lose a server, not your data. From Developer to Developer." width="100%"></a>
 </p>
 
 # Pulih
@@ -12,7 +12,7 @@
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/contributions-welcome-brightgreen" alt="Contributions welcome"></a>
 </p>
 
-**Nobody wants backups. Everybody wants the restore.**
+**Lose a server, not your data.**
 
 *Pulih* is Indonesian for "recovered". It backs up your databases and files every night, encrypts
 them, stores them in as many places as you like, and tells you when something goes wrong. When you
