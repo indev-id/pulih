@@ -6,7 +6,8 @@
 
 <p>
   <a href="https://github.com/indev-id/pulih/actions/workflows/ci.yml"><img src="https://github.com/indev-id/pulih/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/release-not%20yet-orange" alt="Release: not yet"></a>
+  <a href="https://github.com/indev-id/pulih/releases"><img src="https://img.shields.io/github/v/release/indev-id/pulih?label=release" alt="Release"></a>
+  <a href="https://hub.docker.com/r/indevid/pulih"><img src="https://img.shields.io/docker/pulls/indevid/pulih?label=docker%20pulls" alt="Docker pulls"></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.89%2B-93450a?logo=rust&logoColor=white" alt="Rust 1.89 or newer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/contributions-welcome-brightgreen" alt="Contributions welcome"></a>
@@ -68,9 +69,6 @@ flowchart LR
 
 ## Install
 
-> [!NOTE]
-> There is no release yet, so you build it yourself. It's one command, and takes a few minutes.
-
 ### Let an AI do it
 
 Give this to Claude Code or another assistant that can run commands on your server:
@@ -85,15 +83,19 @@ a password or key here: tell me which file to put it in.
 
 ### With Docker
 
-The easiest way, because the image also contains the programs of the databases, such as `pg_dump`:
-
-```bash
-docker build -t indevid/pulih https://github.com/indev-id/pulih.git
-```
+The easiest way, because [indevid/pulih](https://hub.docker.com/r/indevid/pulih) also contains the
+programs of the databases, such as `pg_dump`. Nothing to install: go to
+[your first backup](#your-first-backup).
 
 ### Without Docker
 
-With [Rust](https://rustup.rs) 1.89 or newer, on Linux or macOS:
+Linux and macOS ([read the script](install.sh)). The same command updates Pulih:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/indev-id/pulih/main/install.sh | sh
+```
+
+Or build it yourself, with [Rust](https://rustup.rs) 1.89 or newer:
 
 ```bash
 cargo install --locked --git https://github.com/indev-id/pulih

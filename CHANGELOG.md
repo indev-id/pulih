@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
-The first version:
+The first release:
 
 - Backups of PostgreSQL, MySQL, MariaDB, MongoDB, ClickHouse, Elasticsearch, OpenSearch, Redis, Valkey,
   SQLite, etcd, Consul, Vault, RabbitMQ, S3 buckets, files with their ACLs and attributes, and the

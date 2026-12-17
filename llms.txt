@@ -1,6 +1,6 @@
 # Pulih
 
-> Command-line tool that makes encrypted backups of databases, S3 buckets and files on a schedule, stores them in S3, in folders and on SSH servers at the same time, and restores them with one command. One YAML file. Runs in Docker, on Kubernetes or as a systemd service. There is no release yet: build it from source or with Docker.
+> Command-line tool that makes encrypted backups of databases, S3 buckets and files on a schedule, stores them in S3, in folders and on SSH servers at the same time, and restores them with one command. One YAML file. Runs in Docker, on Kubernetes or as a systemd service.
 
 ## Docs
 
