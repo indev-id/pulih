@@ -33,7 +33,7 @@ footer {{ margin-top: {44 * scale}px; display: flex; align-items: center; gap: {
 .rule {{ width: 1px; height: {26 * scale}px; background: #a9c3d1 }}
 </style>
 <h1>Pulih</h1>
-<p>Encrypted backups of your databases and files. One command brings them back.</p>
+<p>Lose a server, not your data.</p>
 <footer><span class="indev">{indev}indev<i>.id</i></span><span class="rule"></span><span>From Developer to Developer</span></footer>"""
 
 
