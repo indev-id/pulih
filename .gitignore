@@ -1,0 +1,11 @@
+/target
+/pulih.yaml
+*.key
+*.db
+*.db-wal
+*.db-shm
+.env
+.DS_Store
+/.pulih
+/backups
+/pulih.pub

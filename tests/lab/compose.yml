@@ -1,0 +1,52 @@
+# Real servers to back up and to store backups on. See run.sh.
+name: pulih-lab
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: "p@ss:w/rd" }
+    healthcheck: { test: [CMD, pg_isready, -h, 127.0.0.1], interval: 1s, retries: 60 }
+  postgres-old:
+    image: postgres:14-alpine
+    environment: { POSTGRES_PASSWORD: secret }
+    healthcheck: { test: [CMD, pg_isready, -h, 127.0.0.1], interval: 1s, retries: 60 }
+  mysql:
+    image: mysql:8.4
+    environment: { MYSQL_ROOT_PASSWORD: "p@ss:w/rd" }
+    healthcheck: { test: [CMD, mysqladmin, ping, -h, 127.0.0.1], interval: 1s, retries: 90 }
+  mariadb:
+    image: mariadb:11
+    environment: { MARIADB_ROOT_PASSWORD: secret }
+    healthcheck: { test: [CMD, healthcheck.sh, --connect, --innodb_initialized], interval: 1s, retries: 90 }
+  mongo:
+    image: mongo:7
+    environment: { MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: secret }
+    healthcheck: { test: [CMD, mongosh, --quiet, --eval, db.version()], interval: 2s, retries: 60 }
+  redis:
+    image: redis:8-alpine
+    command: redis-server --requirepass secret --enable-debug-command yes
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: valkey-server --enable-debug-command yes
+  s3:
+    image: rustfs/rustfs:latest
+    environment: { RUSTFS_ACCESS_KEY: labkey, RUSTFS_SECRET_KEY: labsecret }
+  ssh:
+    build: { context: ., dockerfile: ssh.Dockerfile }
+  hook:
+    image: python:alpine
+    command: python -u /hook.py
+    volumes: ["./hook.py:/hook.py:ro"]
+  pulih:
+    image: ${PULIH_IMAGE:-pulih}
+    entrypoint: [sleep, infinity]
+    init: true
+    healthcheck: { test: ["CMD", "true"], interval: 1s } # it only sleeps
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/home/pulih/.ssh:uid=1000,gid=1000,mode=700", "/work:uid=1000,gid=1000,mode=700"]
+    environment: { PULIH_CONFIG: /work/pulih.yaml }
+    volumes: ["./pulih.yaml:/lab.yaml:ro", "data:/data", "backups:/backups"]
+
+volumes: { data: {}, backups: {} }

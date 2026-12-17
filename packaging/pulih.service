@@ -1,0 +1,54 @@
+# Runs Pulih without root. Install:
+#
+#   sudo cp pulih /usr/local/bin/
+#   sudo useradd --system --home-dir /var/lib/pulih --shell /usr/sbin/nologin pulih
+#   sudo mkdir -p /etc/pulih && cd /etc/pulih && sudo pulih init
+#   sudo chown -R root:pulih /etc/pulih && sudo chmod 640 /etc/pulih/*
+#   sudo cp packaging/pulih.service /etc/systemd/system/
+#   sudo systemctl enable --now pulih
+#
+# Put secrets such as DB_PASSWORD=... in /etc/pulih/pulih.env (chmod 600).
+# The programs of the databases, such as pg_dump, must be installed too.
+
+[Unit]
+Description=Pulih automatic backups
+Documentation=https://github.com/indev-id/pulih
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/pulih --config /etc/pulih/pulih.yaml watch
+EnvironmentFile=-/etc/pulih/pulih.env
+Environment=PULIH_DATA_DIR=/var/lib/pulih
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+User=pulih
+StateDirectory=pulih
+StateDirectoryMode=0700
+# Folders that Pulih writes backups to.
+ReadWritePaths=-/etc/pulih/backups -/var/backups/pulih
+# To back up files that only root can read, remove the # here and the empty set below.
+#AmbientCapabilities=CAP_DAC_READ_SEARCH
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

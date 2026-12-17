@@ -1,0 +1,6 @@
+/target
+.git
+.env
+*.key
+.DS_Store
+tests/lab

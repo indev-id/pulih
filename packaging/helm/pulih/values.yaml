@@ -1,0 +1,54 @@
+# The same as pulih.yaml. See docs/configuration.md. It is stored in a ConfigMap, which is not
+# secret: write ${NAME} for passwords, and give their values in `secrets` or `existingSecret`.
+config:
+  timezone: UTC
+  encryption:
+    # The public line of `pulih keygen`. Keep the private key outside the cluster.
+    recipients: []
+  storage: {}
+  #  offsite:
+  #    type: s3
+  #    bucket: my-backups
+  #    region: ap-southeast-3
+  #    access_key_id: ${S3_KEY}
+  #    secret_access_key: ${S3_SECRET}
+  backups: {}
+  #  shop-db:
+  #    group: shop
+  #    source: {type: postgres, url: "${SHOP_DATABASE_URL}"}
+  notifications: []
+
+# Environment variables for ${NAME} in the configuration. They end up in a Secret, but also in the
+# history of Helm. For production, create a Secret yourself and write its name below.
+secrets: {}
+existingSecret: ""
+
+# The history, and space for the largest backup while it is made.
+persistence:
+  enabled: true
+  size: 10Gi
+  storageClass: ""
+  existingClaim: ""
+
+image:
+  repository: indevid/pulih
+  tag: ""                 # the version of the chart
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}         # such as eks.amazonaws.com/role-arn, instead of keys for S3
+
+# More volumes: folders to back up, or a Secret with an SSH key.
+extraVolumes: []
+extraVolumeMounts: []
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 1Gi}   # Pulih needs about 25 MB. The rest is for pg_dump and the others
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

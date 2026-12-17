@@ -1,0 +1,94 @@
+//! Where backups are kept. Every place has the same few operations, on keys such as
+//! `shop-db/shop-db-20261217T020000Z.dump.zst.age`.
+
+mod local;
+pub mod s3;
+mod sftp;
+
+use crate::retention::Keep;
+use anyhow::Result;
+use serde::Deserialize;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub struct Entry {
+    pub name: String,
+    pub size: u64,
+}
+
+pub trait Storage: Send + Sync {
+    /// Stores a file. It must never be visible under its name while it is incomplete.
+    fn put(&self, key: &str, file: &Path) -> Result<()>;
+    /// Reads from `offset` to the end.
+    fn read(&self, key: &str, offset: u64) -> Result<Box<dyn Read + Send>>;
+    /// The files directly inside a folder. A missing folder is empty.
+    fn files(&self, folder: &str) -> Result<Vec<Entry>>;
+    /// The names of the folders at the top.
+    fn folders(&self) -> Result<Vec<String>>;
+    fn delete(&self, key: &str) -> Result<()>;
+    /// A link that works without Pulih, if this kind of storage has them.
+    fn link(&self, _key: &str, _valid: Duration) -> Option<Result<String>> {
+        None
+    }
+    /// Where a key is, for people.
+    fn describe(&self, key: &str) -> String;
+}
+
+/// An entry of `storage` in the configuration.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Destination {
+    Local(local::Config),
+    S3(s3::Config),
+    Sftp(sftp::Config),
+}
+
+impl Destination {
+    pub fn keep(&self) -> Option<&Keep> {
+        match self {
+            Self::Local(c) => c.keep.as_ref(),
+            Self::S3(c) => c.keep.as_ref(),
+            Self::Sftp(c) => c.keep.as_ref(),
+        }
+    }
+
+    /// Paths that may be relative to the configuration file.
+    pub fn paths(&mut self) -> Vec<&mut PathBuf> {
+        match self {
+            Self::Local(c) => vec![&mut c.path],
+            Self::S3(_) => vec![],
+            Self::Sftp(c) => c
+                .identity_file
+                .iter_mut()
+                .chain(&mut c.known_hosts)
+                .collect(),
+        }
+    }
+
+    pub fn check(&self) -> Result<()> {
+        match self {
+            Self::Local(_) => Ok(()),
+            Self::S3(c) => c.check(),
+            Self::Sftp(c) => c.check(),
+        }
+    }
+
+    pub fn open(&self) -> Result<Box<dyn Storage>> {
+        Ok(match self {
+            Self::Local(c) => Box::new(local::Local::new(c)),
+            Self::S3(c) => Box::new(s3::S3::new(c)?),
+            Self::Sftp(c) => Box::new(sftp::Sftp::new(c)),
+        })
+    }
+}
+
+/// Joins a prefix and a key with one slash, unless the prefix is empty.
+fn join(prefix: &str, key: &str) -> String {
+    let prefix = prefix.trim_end_matches('/');
+    if prefix.is_empty() {
+        key.to_string()
+    } else {
+        format!("{prefix}/{key}")
+    }
+}

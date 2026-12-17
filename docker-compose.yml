@@ -1,0 +1,21 @@
+# Create pulih.yaml and the keys first:
+#   docker run --rm -v "$PWD:/etc/pulih" -w /etc/pulih indevid/pulih init
+# Then `docker compose up -d`, and look with `docker compose exec pulih pulih status`.
+services:
+  pulih:
+    image: indevid/pulih
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    env_file: [{path: .env, required: false}]   # passwords and keys for pulih.yaml
+    volumes:
+      - .:/etc/pulih:ro
+      - ./backups:/etc/pulih/backups
+      - data:/data                               # history, and space for the largest backup
+      # - /srv/uploads:/srv/uploads:ro           # folders to back up
+    # ports: ["7677:7677"]                       # for `pulih link --serve`
+
+volumes:
+  data:

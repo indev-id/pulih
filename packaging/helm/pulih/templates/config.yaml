@@ -1,0 +1,19 @@
+{{- if not .Values.config.storage }}{{ fail "config.storage is empty: say where backups go" }}{{ end }}
+{{- if not .Values.config.backups }}{{ fail "config.backups is empty: say what to back up" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "pulih.name" . }}
+  labels: {{- include "pulih.labels" . | nindent 4 }}
+data:
+  pulih.yaml: |
+    {{- toYaml .Values.config | nindent 4 }}
+{{- if .Values.secrets }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "pulih.name" . }}
+  labels: {{- include "pulih.labels" . | nindent 4 }}
+stringData: {{- toYaml .Values.secrets | nindent 2 }}
+{{- end }}

@@ -1,0 +1,303 @@
+# Configuration
+
+Pulih reads `pulih.yaml` in the current folder, or `/etc/pulih/pulih.yaml`. Use another file with
+`--config` or `PULIH_CONFIG`. After a change, run `pulih check` and restart `pulih watch`.
+
+[Secrets](#secrets) · [Sources](#sources) · [Storage](#storage) · [Schedule](#schedule) ·
+[Retention](#retention) · [Groups and tags](#groups-and-tags) · [Hooks](#hooks) ·
+[Notifications](#notifications) · [Encryption](#encryption) · [Everything else](#everything-else)
+
+## Secrets
+
+Don't write passwords into the file. Any value can contain:
+
+| Write | To get |
+| --- | --- |
+| `${NAME}` | An environment variable. Pulih doesn't start when it is missing |
+| `${NAME:-default}` | The same, with a default |
+| `${file:/run/secrets/db}` | The content of a file, such as a Docker or Kubernetes secret |
+
+In a URL, special characters in a password must be encoded: `@` is `%40`, `:` is `%3A`, `/` is `%2F`.
+
+## Sources
+
+```yaml
+storage:
+  disk: {type: local, path: backups}
+
+backups:
+  shop-db:
+    source: {type: postgres, url: "postgres://me:secret@db/shop?sslmode=require"}
+  whole-postgres:
+    source: {type: postgres, url: "postgres://postgres:secret@db", all_databases: true}
+  blog-db:
+    source: {type: mysql, url: "mysql://me:secret@db/blog"}
+  events:
+    source: {type: mongodb, url: "mongodb://me:secret@mongo/events?authSource=admin"}
+  cache:
+    source: {type: redis, url: "rediss://:secret@redis:6379"}
+  app:
+    source: {type: sqlite, path: /srv/app/app.db}
+  uploads:
+    source: {type: files, paths: [/srv/uploads], exclude: ["*.tmp", "**/node_modules"]}
+  photos:
+    source: {type: s3, bucket: photos, region: ap-southeast-3}
+```
+
+| `type` | Also called | What is saved | Needs |
+| --- | --- | --- | --- |
+| `postgres` | `postgresql` | One database, or all and their roles with `all_databases` | `pg_dump`, `pg_restore`, `psql`, at least as new as the server |
+| `mysql` | `mariadb` | One database with views, triggers and procedures, or all with `all_databases`, but without the users | `mariadb-dump` and `mariadb`, or `mysqldump` and `mysql` |
+| `mongodb` | `mongo` | One database, or all when the URL names none | `mongodump`, `mongorestore` |
+| `redis` | `valkey` | Every database of the server | Nothing. The user needs the right to `SYNC` |
+| `sqlite` | | One file, also while it is in use | Nothing |
+| `files` | `folder`, `snapshot` | Files and folders with their permissions and links | Nothing |
+| `s3` | | Every object with its content type and metadata | Nothing. The same settings as [S3 storage](#s3) |
+| `command` | | What a program prints | That program |
+
+The Docker image contains all of these programs.
+
+**Docker databases without open ports:** `container: name` uses the programs inside that container.
+It works for `postgres` and `mysql`, when Pulih runs on the same computer outside Docker.
+
+**More options for the dump program**, for `postgres`, `mysql` and `mongodb`:
+
+```yaml
+storage:
+  disk: {type: local, path: backups}
+
+backups:
+  shop-db:
+    source:
+      type: postgres
+      url: postgres://me@db/shop
+      options: ["--exclude-table-data=sessions"]
+```
+
+**Good to know**
+
+- Many hosted Redis services don't allow `SYNC`. `pulih check` tells you.
+- Files are read one after the other. If programs change them meanwhile, take a snapshot in a
+  [hook](#hooks).
+- Every backup of a bucket is complete, so a large one costs time and traffic.
+
+### Any command
+
+For everything else, such as etcd, LDAP or a hosted service. `restore` gets the backup on its
+standard input.
+
+```yaml
+storage:
+  disk: {type: local, path: backups}
+
+backups:
+  directory:
+    source:
+      type: command
+      run: [slapcat, -n, "1"]
+      restore: [slapadd, -n, "1"]
+      extension: ldif
+```
+
+## Storage
+
+Name as many as you like. Every backup goes to all of them, unless it has its own `to`. If one is
+down, the others still get it, and you are told.
+
+### S3
+
+```yaml
+storage:
+  amazon:
+    type: s3
+    bucket: my-backups
+    region: ap-southeast-3
+    prefix: office
+    storage_class: STANDARD_IA
+  r2:
+    type: s3
+    endpoint: https://ACCOUNT.r2.cloudflarestorage.com
+    region: auto
+    bucket: my-backups
+    access_key_id: ${file:/run/secrets/r2_key}
+    secret_access_key: ${file:/run/secrets/r2_secret}
+    object_lock_days: 14
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `access_key_id`, `secret_access_key` | Without them, Pulih uses the AWS environment variables, or the role of the pod or machine |
+| `endpoint` | For anything but Amazon. `https://`, except in a private network |
+| `path_style` | `false` puts the bucket into the host name. The default fits most services |
+| `object_lock_days` | Nobody can delete a backup for so many days, not even with your keys. The bucket must be created with object lock |
+
+The key needs to list, read, write and delete objects.
+
+### Folder
+
+A folder on this computer, a USB disk or a network share. It must exist: when a disk isn't mounted,
+Pulih stops instead of filling the wrong one.
+
+```yaml
+storage:
+  nas: {type: local, path: /mnt/nas/backups}
+```
+
+### Another server
+
+Anything with SSH and SFTP. The folder must exist there.
+
+```yaml
+storage:
+  server:
+    type: sftp
+    host: backup.example.com
+    user: pulih
+    path: /srv/backups
+    identity_file: /etc/pulih/ssh_key
+    known_hosts: /etc/pulih/known_hosts
+```
+
+The host key must be known, because otherwise somebody else could answer. Compare what this prints
+with the real server:
+
+```bash
+ssh-keyscan backup.example.com >> known_hosts
+```
+
+## Schedule
+
+`schedule` is a cron expression of five fields, in `timezone`. `manual` means only when you run
+`pulih backup`. After a restart, a missed backup is made up for at once.
+
+## Retention
+
+`keep` has `last`, `hourly`, `daily`, `weekly`, `monthly`, `yearly` and `within` (such as `14d`). A
+backup stays when any of them wants it. `keep: all` never deletes. The most specific one wins: the
+backup, then the storage, then `defaults`.
+
+The default is `{last: 3, daily: 7, weekly: 4, monthly: 6}`. Pulih deletes old backups only
+
+- after a new one was stored in the same place,
+- when the new one isn't suddenly less than half the size, which can mean that data was lost. You
+  get a warning then, and can run `pulih prune` yourself,
+- and never the newest one.
+
+## Groups and tags
+
+```yaml
+storage:
+  disk: {type: local, path: backups}
+
+backups:
+  shop-db:
+    group: shop
+    tags: [production, customer-a]
+    source: {type: sqlite, path: shop.db}
+```
+
+They are stored with each backup, so they are still known on another computer. `backup`, `status`,
+`monitor` and `list` take `--group`, `list` also takes `--tag`, and each notification channel can have
+its own `groups`.
+
+## Hooks
+
+`before` runs first, and the backup only starts if it succeeds. `after` always runs. This example
+saves a ZFS snapshot instead of files that still change:
+
+```yaml
+storage:
+  disk: {type: local, path: backups}
+
+backups:
+  data:
+    before: [zfs, snapshot, tank/data@pulih]
+    source: {type: files, paths: [/tank/data/.zfs/snapshot/pulih]}
+    after: [zfs, destroy, tank/data@pulih]
+```
+
+## Notifications
+
+By default, a channel hears about every backup, good or bad. `on: [failure]` is quieter. Test all of
+them with `pulih test-notify`.
+
+```yaml
+storage:
+  disk: {type: local, path: backups}
+
+notifications:
+  - type: slack
+    webhook_url: ${SLACK_WEBHOOK_URL}
+    on: [failure]
+  - type: discord
+    webhook_url: ${DISCORD_WEBHOOK_URL}
+  - type: telegram
+    bot_token: ${TELEGRAM_TOKEN}
+    chat_id: -1001234567890
+  - type: email
+    host: smtp.example.com
+    username: pulih
+    password: ${SMTP_PASSWORD}
+    from: pulih@example.com
+    to: [ops@example.com]
+  - type: webhook
+    url: https://example.com/backups
+    headers: {authorization: "Bearer ${HOOK_TOKEN}"}
+
+ping_url: https://hc-ping.com/your-id
+```
+
+A webhook gets JSON with `event` (`success` or `failure`), `title`, `server`, `backup`, `group`,
+`tags`, `error`, `warnings` and `run`.
+
+**If Pulih itself stops, it can't tell you.** Set `ping_url` to an uptime service such as
+healthchecks.io. It is requested every minute while `pulih watch` works.
+
+## Encryption
+
+```yaml
+encryption:
+  recipients_file: pulih.pub
+  recipients:
+    - age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kudm8s4hqvhkyfu
+  key_file: pulih.key
+```
+
+Each matching private key can open the backups, so a second person can have their own. `key_file` is
+only needed to restore and verify. [Why you may want to leave it out](security.md#the-private-key).
+
+`enabled: false` switches encryption off. Everybody who gets a file can read it then.
+
+## Everything else
+
+```yaml
+server: web-1
+timezone: Asia/Jakarta
+data_dir: /var/lib/pulih
+work_dir: /mnt/big/pulih
+parallel: 2
+verify_schedule: "0 5 * * 0"
+
+storage:
+  disk: {type: local, path: backups}
+
+defaults:
+  schedule: "30 1 * * *"
+  to: [disk]
+  timeout: 6h
+  retries: 2
+  compression: 3
+```
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `server` | Name in notifications | The host name |
+| `data_dir` | History and locks, not backups | `PULIH_DATA_DIR`, or `.pulih` beside the configuration |
+| `work_dir` | A backup waits here, encrypted, until it is uploaded. Needs space for the largest one | Inside `data_dir` |
+| `parallel` | Backups at the same time | 1 |
+| `verify_schedule` | When to download the newest backups and check them | Never |
+| `timeout` | A backup that takes longer is stopped | `6h` |
+| `retries` | How often a failed backup or upload is tried again | 2 |
+| `compression` | 1 is fast, 19 is small | 3 |
+
+`schedule`, `to`, `keep`, `timeout`, `retries` and `compression` can also be set for a single backup.

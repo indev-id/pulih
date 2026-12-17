@@ -1,0 +1,179 @@
+//! `pulih check`: tries everything that a backup needs, without making one.
+
+use crate::catalog;
+use crate::config::Config;
+use crate::crypt::{self, Keys, Sealer};
+use crate::source::{Source, Work};
+use crate::state::{State, private_folder};
+use crate::stop::Deadline;
+use crate::storage::{Destination, Storage};
+use anyhow::{Context, Result, bail};
+use chrono::Utc;
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::time::Duration;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Good,
+    Warning,
+    Bad,
+}
+
+pub struct Finding {
+    pub level: Level,
+    pub subject: String,
+    pub text: String,
+}
+
+/// Calls `show` with each result as soon as it is there.
+pub fn run(config: &Config, path: &Path, keys: &Keys, show: &mut dyn FnMut(&Finding)) -> bool {
+    let mut good = true;
+    let mut add = |subject: &str, result: Result<String>| {
+        let (level, text) = match result {
+            Ok(text) => (Level::Good, text),
+            Err(e) => (Level::Bad, format!("{e:#}")),
+        };
+        good &= level != Level::Bad;
+        show(&Finding {
+            level,
+            subject: subject.into(),
+            text,
+        });
+    };
+    add(
+        "history",
+        State::open(&config.data_dir).map(|_| config.data_dir.display().to_string()),
+    );
+    add("encryption", encryption(config, keys));
+    for (name, destination) in &config.storage {
+        let result = destination
+            .open()
+            .and_then(|storage| storage_works(config, destination, storage.as_ref()));
+        add(&format!("storage {name}"), result);
+    }
+    for (name, backup) in &config.backups {
+        let test = || -> Result<String> {
+            let folder = config.work_dir();
+            private_folder(&folder)?;
+            let work = Work {
+                deadline: Deadline::after(Duration::from_secs(60)),
+                folder: &folder,
+            };
+            backup.source.test(&work)
+        };
+        add(&format!("backup {name}"), test());
+    }
+    for text in warnings(config, path) {
+        show(&Finding {
+            level: Level::Warning,
+            subject: "note".into(),
+            text,
+        });
+    }
+    good
+}
+
+/// Encrypts something and opens it again. A key pair that does not fit would otherwise only be
+/// noticed on the day of the restore.
+fn encryption(config: &Config, keys: &Keys) -> Result<String> {
+    let recipients = config.encryption.recipients()?;
+    if recipients.is_empty() {
+        return Ok("is switched off. Everybody who gets a backup can read it".into());
+    }
+    if keys.is_empty() {
+        return Ok(
+            "on. The private key is not on this server, so keep it safe: restoring needs it".into(),
+        );
+    }
+    let mut sealer = Sealer::new(Vec::new(), &recipients, 1)?;
+    sealer.write_all(b"pulih")?;
+    let (sealed, _) = sealer.finish()?;
+    let mut text = String::new();
+    crypt::open(&sealed[..], keys)
+        .context("the private key does not fit the public key")?
+        .read_to_string(&mut text)?;
+    Ok("on, and the private key fits".into())
+}
+
+/// Writes, reads and deletes a small file.
+fn storage_works(
+    config: &Config,
+    destination: &Destination,
+    storage: &dyn Storage,
+) -> Result<String> {
+    if matches!(destination, Destination::S3(c) if c.object_lock_days.is_some()) {
+        storage.folders()?;
+        return Ok("can be read. Not written to, because object lock would keep the test".into());
+    }
+    let folder = config.work_dir();
+    private_folder(&folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(b"pulih")?;
+    let key = catalog::new_id("pulih-check", Utc::now());
+    storage.put(&key, file.path()).context("cannot write")?;
+    let read = || -> Result<()> {
+        let mut text = String::new();
+        storage.read(&key, 0)?.read_to_string(&mut text)?;
+        if text != "pulih" {
+            bail!("the file came back with other content");
+        }
+        Ok(())
+    };
+    let result = read().context("cannot read");
+    storage
+        .delete(&key)
+        .context("cannot delete, so old backups would stay forever")?;
+    result?;
+    Ok(format!("works, {}", storage.describe("")))
+}
+
+fn warnings(config: &Config, path: &Path) -> Vec<String> {
+    let mut all = Vec::new();
+    let open =
+        |path: &Path, mask| fs::metadata(path).is_ok_and(|m| m.permissions().mode() & mask != 0);
+    if let Some(key) = &config.encryption.key_file
+        && open(key, 0o004)
+    {
+        all.push(format!(
+            "every user here can read the private key; run chmod 600 {}",
+            key.display()
+        ));
+    }
+    if open(path, 0o002) {
+        all.push(format!("every user here can change {}", path.display()));
+    }
+    let mut only_here = Vec::new();
+    for (name, backup) in &config.backups {
+        let places = config.destinations(backup);
+        if places
+            .iter()
+            .all(|p| matches!(config.storage[*p], Destination::Local(_)))
+        {
+            only_here.push(name.as_str());
+        }
+        if let Source::S3(source) = &backup.source {
+            for place in places {
+                if let Destination::S3(target) = &config.storage[place]
+                    && crate::storage::s3::overlaps(source, target)
+                {
+                    all.push(format!(
+                        "{name} is stored inside the bucket it saves, so every backup has all older ones"
+                    ));
+                }
+            }
+        }
+    }
+    if !only_here.is_empty() {
+        all.push(format!(
+            "only stored in folders here, and lost together with this computer: {}",
+            only_here.join(", ")
+        ));
+    }
+    if config.notifications.is_empty() {
+        all.push("there are no notifications, so nobody hears about a failure".into());
+    }
+    all
+}

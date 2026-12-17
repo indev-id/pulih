@@ -1,0 +1,47 @@
+# Pulih configuration. Values such as ${DB_PASSWORD} come from environment variables, and
+# ${file:/run/secrets/db} from a file. Test it with `pulih check`.
+# Everything that can be set: https://github.com/indev-id/pulih/blob/main/docs/configuration.md
+
+timezone: UTC                     # such as Asia/Jakarta
+
+encryption:
+  recipients_file: pulih.pub      # encrypts the backups
+  key_file: pulih.key             # opens them. Keep a copy somewhere else!
+
+storage:
+  disk:
+    type: local
+    path: backups
+  # offsite:
+  #   type: s3                    # Amazon, R2, B2, MinIO and others
+  #   bucket: my-backups
+  #   region: ap-southeast-3
+  #   access_key_id: ${S3_KEY}
+  #   secret_access_key: ${S3_SECRET}
+  # server:
+  #   type: sftp
+  #   host: backup.example.com
+  #   user: pulih
+  #   path: /srv/backups
+
+defaults:
+  schedule: "0 2 * * *"           # every night at two
+  keep: {last: 3, daily: 7, weekly: 4, monthly: 6}
+
+backups: {}
+#  shop-db:
+#    group: shop                  # what it belongs to
+#    source:
+#      type: postgres             # or mysql, mongodb, redis, sqlite, files, s3, command
+#      url: ${SHOP_DATABASE_URL}
+#  shop-uploads:
+#    group: shop
+#    source:
+#      type: files
+#      paths: [/srv/shop/uploads]
+
+# verify_schedule: "0 5 * * 0"    # every Sunday, download the newest backups and check them
+
+notifications: []
+#  - type: slack                  # or discord, telegram, email, webhook
+#    webhook_url: ${SLACK_WEBHOOK_URL}

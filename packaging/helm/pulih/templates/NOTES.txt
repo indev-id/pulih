@@ -1,0 +1,13 @@
+Pulih runs. Check that it can reach everything, and make the first backups:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "pulih.name" . }} -- pulih check
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "pulih.name" . }} -- pulih backup
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "pulih.name" . }} -- pulih status
+{{- if not .Values.config.encryption.recipients }}
+
+WARNING: config.encryption.recipients is empty.
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence is off, so the history is lost when the pod restarts.
+{{- end }}
