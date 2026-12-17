@@ -16,7 +16,11 @@ As in the [README](../README.md#your-first-backup). A few more things:
 
 ## Kubernetes
 
-There is no release yet. Push the image to your registry, and use the chart from this repository.
+The chart is in this repository:
+
+```bash
+git clone --branch v0.1.0 https://github.com/indev-id/pulih.git && cd pulih
+```
 
 **1. Create a key** on your own computer. The private one stays there:
 
@@ -37,7 +41,6 @@ kubectl -n pulih create secret generic pulih-secrets --from-env-file=.env
 **3. Write `values.yaml`.** `config` is the same as [pulih.yaml](configuration.md):
 
 ```yaml
-image: {repository: registry.example.com/pulih, tag: "0.1.0"}
 existingSecret: pulih-secrets
 persistence: {size: 20Gi}     # more than the largest backup
 config:
@@ -82,16 +85,14 @@ kubectl -n pulih exec -i deploy/pulih -- sh -c 'cat > /tmp/key; pulih restore sh
 
 ## A server without Docker
 
-Build it with [Rust](https://rustup.rs) 1.89 or newer:
+[install.sh](../install.sh) gets the latest release and checks it. The same command updates Pulih:
 
 ```bash
-cargo install --locked --git https://github.com/indev-id/pulih
+curl -fsSL https://raw.githubusercontent.com/indev-id/pulih/main/install.sh | sudo env PULIH_INSTALL_DIR=/usr/local/bin sh
 ```
 
 Install the programs of your databases, such as `postgresql-client`, then follow the first lines of
 [packaging/pulih.service](../packaging/pulih.service). It runs without root.
-
-From the first release on, [install.sh](../install.sh) gets a ready-made program for Linux and macOS.
 
 ## Without a service
 

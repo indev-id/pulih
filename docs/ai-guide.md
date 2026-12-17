@@ -41,8 +41,7 @@ Prompt to start with:
 2. **Ask what you can't find out:** which databases and folders matter? Where should the backups go? At
    least one place must be **outside this server**, or a broken disk takes the backups with it. Who should
    hear about failures?
-3. **There is no release yet, so build it.** [install.sh](../install.sh) and `docker pull` don't work until
-   then. Choose one:
+3. **Choose one guide and follow it in order:**
 
    | Server | Guide |
    | --- | --- |
