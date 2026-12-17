@@ -15,6 +15,8 @@ services:
       xpack.security.http.ssl.enabled: "false"
       ELASTIC_PASSWORD: secret
       ES_JAVA_OPTS: -Xms512m -Xmx512m
+      # Otherwise it takes no data when the disk of the host is nearly full.
+      cluster.routing.allocation.disk.threshold_enabled: "false"
     healthcheck: { <<: *ready, test: [CMD, curl, -sf, -u, "elastic:secret", "http://localhost:9200/_cluster/health?wait_for_status=yellow"] }
   opensearch:
     image: opensearchproject/opensearch:2
@@ -23,6 +25,7 @@ services:
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      cluster.routing.allocation.disk.threshold_enabled: "false"
     healthcheck: { <<: *ready, test: [CMD, curl, -sf, "http://localhost:9200/_cluster/health?wait_for_status=yellow"] }
   certificates:
     image: alpine/openssl
