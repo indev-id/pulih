@@ -1,11 +1,12 @@
-//! Tells people that a backup was made, or that it failed.
+//! Tells people that a backup was made, or that it failed, and once a day how all of them went.
 
 use crate::config::Config;
 use crate::http;
-use crate::state::{Run, Status};
+use crate::state::{Run, State, Status};
 use crate::storage::s3::retry;
 use crate::text;
 use anyhow::{Context, Result, bail};
+use chrono::{DateTime, TimeDelta, Utc};
 use lettre::message::Mailbox;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message as Mail, SmtpTransport, Transport};
@@ -20,8 +21,11 @@ pub enum Event {
     Success,
     /// Also when it was not stored everywhere, or a check failed.
     Failure,
+    /// Once a day, how every backup went. Only when asked for.
+    Report,
 }
 
+/// What a channel hears about when it doesn't say.
 fn both() -> Vec<Event> {
     vec![Event::Success, Event::Failure]
 }
@@ -105,8 +109,64 @@ pub struct Notice {
     pub facts: Vec<(&'static str, String)>,
     pub error: Option<String>,
     pub warnings: Vec<String>,
+    /// From the configuration of the backup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// All details, for webhooks.
     pub run: Option<Run>,
+    /// Each backup, in a daily report.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub report: Vec<Summary>,
+}
+
+/// How one backup went in the time of a report.
+#[derive(Debug, Clone, Serialize)]
+pub struct Summary {
+    pub backup: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Backups that were stored.
+    pub made: usize,
+    pub failed: usize,
+    /// Of the backups that were stored.
+    pub size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_problem: Option<String>,
+}
+
+impl Summary {
+    fn icon(&self) -> &'static str {
+        match (self.failed, self.made) {
+            (1.., _) => "❌",
+            (0, 0) => "⚠️",
+            _ => "✅",
+        }
+    }
+
+    fn text(&self) -> String {
+        let made = match self.made {
+            0 => None,
+            1 => Some(format!("1 backup, {}", text::size(self.size))),
+            n => Some(format!("{n} backups, {}", text::size(self.size))),
+        };
+        let failed = match self.failed {
+            0 => None,
+            n => Some(format!("{n} failed")),
+        };
+        let what = match (made, failed) {
+            (None, None) => return "did not run".into(),
+            (Some(made), None) => return made,
+            (None, Some(failed)) => failed,
+            (Some(made), Some(failed)) => format!("{made}, {failed}"),
+        };
+        match &self.last_problem {
+            Some(problem) => {
+                let problem: String = problem.chars().take(200).collect();
+                format!("{what}. Last problem: {problem}")
+            }
+            None => what,
+        }
+    }
 }
 
 impl Notice {
@@ -123,7 +183,9 @@ impl Notice {
             facts: Vec::new(),
             error: None,
             warnings: Vec::new(),
+            note: settings.and_then(|b| b.note.clone()),
             run: None,
+            report: Vec::new(),
         }
     }
 
@@ -170,12 +232,79 @@ impl Notice {
         Self::new(config, "test", Event::Success, title)
     }
 
+    /// How every backup went since `since`. Backups that run only by hand are left out when they
+    /// didn't run.
+    pub fn of_day(config: &Config, state: &State, since: DateTime<Utc>) -> Result<Self> {
+        let mut report = Vec::new();
+        for (name, backup) in &config.backups {
+            let runs = state.runs_since(name, since)?;
+            if runs.is_empty() && config.schedule(backup)?.is_none() {
+                continue;
+            }
+            let stored: Vec<&Run> = runs.iter().filter(|r| r.id.is_some()).collect();
+            let failed = runs.iter().filter(|r| r.status != Status::Ok).count();
+            report.push(Summary {
+                backup: name.clone(),
+                group: backup.group.clone(),
+                made: stored.len(),
+                failed,
+                size: stored.iter().map(|r| r.size).sum(),
+                last_problem: runs.iter().find_map(|r| r.error.clone()),
+            });
+        }
+        let hours = (Utc::now() - since).num_hours().max(1);
+        let mut notice = Self::new(config, "", Event::Report, String::new());
+        notice.facts = vec![("Time", format!("the last {hours} hours"))];
+        notice.report = report;
+        notice.retitle();
+        Ok(notice)
+    }
+
+    /// The title of a report says how it went, also when a channel sees only some groups.
+    fn retitle(&mut self) {
+        let all = self.report.len();
+        let failed = self.report.iter().filter(|s| s.failed > 0).count();
+        let missing = self
+            .report
+            .iter()
+            .filter(|s| s.made == 0 && s.failed == 0)
+            .count();
+        let made: usize = self.report.iter().map(|s| s.made).sum();
+        let size: u64 = self.report.iter().map(|s| s.size).sum();
+        let how = match (failed, missing) {
+            (0, 0) => format!("all {all} fine"),
+            (0, n) => format!("{n} of {all} made no backup"),
+            (n, _) => format!("{n} of {all} had a failure"),
+        };
+        self.title = format!("Pulih: Daily report, {how}");
+        self.facts.retain(|(name, _)| *name == "Time");
+        self.facts
+            .push(("Stored", format!("{made} backups, {}", text::size(size))));
+    }
+
     fn icon(&self) -> &'static str {
+        if self.event == Event::Report {
+            return self
+                .report
+                .iter()
+                .map(Summary::icon)
+                .fold("✅", |worst, icon| match (worst, icon) {
+                    ("❌", _) | (_, "❌") => "❌",
+                    ("⚠️", _) | (_, "⚠️") => "⚠️",
+                    _ => "✅",
+                });
+        }
         match (self.event, self.warnings.is_empty()) {
-            (Event::Failure, _) => "❌",
+            (Event::Failure | Event::Report, _) => "❌",
             (Event::Success, false) => "⚠️",
             (Event::Success, true) => "✅",
         }
+    }
+
+    /// For a terminal, or an email.
+    pub fn text(&self) -> String {
+        let lines = self.lines(str::to_string, str::to_string).join("\n");
+        format!("{} {}\n\n{lines}\n", self.icon(), self.title)
     }
 
     /// Every line after the title.
@@ -200,6 +329,20 @@ impl Notice {
         for warning in &self.warnings {
             fact("Warning", warning);
         }
+        if let Some(note) = &self.note {
+            fact("Note", note);
+        }
+        if !self.report.is_empty() {
+            lines.push(String::new());
+        }
+        for summary in &self.report {
+            lines.push(format!(
+                "{} {}: {}",
+                summary.icon(),
+                bold(&summary.backup),
+                plain(&summary.text())
+            ));
+        }
         lines
     }
 }
@@ -221,8 +364,28 @@ fn discord_text(text: &str) -> String {
     out
 }
 
+/// Whole lines up to `limit` characters, because longer messages are refused, and a cut line can
+/// break its formatting.
+fn fit(lines: Vec<String>, limit: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    for (n, line) in lines.iter().enumerate() {
+        let size = line.chars().count() + 1;
+        // Room for the line that says how many are left out.
+        if used + size > limit.saturating_sub(40) && n + 1 < lines.len() {
+            out.push_str(&format!("…and {} more", lines.len() - n));
+            return out;
+        }
+        out.push_str(line);
+        out.push('\n');
+        used += size;
+    }
+    out.pop();
+    out
+}
+
 fn slack(notice: &Notice) -> Value {
-    let lines = notice.lines(|n| format!("*{n}*"), escape_slack).join("\n");
+    let lines = fit(notice.lines(|n| format!("*{n}*"), escape_slack), 2800);
     json!({
         // Shown in the notification of the phone.
         "text": format!("{} {}", notice.icon(), escape_slack(&notice.title)),
@@ -238,9 +401,7 @@ fn slack(notice: &Notice) -> Value {
 }
 
 fn discord(notice: &Notice) -> Value {
-    let lines = notice
-        .lines(|n| format!("**{n}**"), discord_text)
-        .join("\n");
+    let lines = fit(notice.lines(|n| format!("**{n}**"), discord_text), 1800);
     let text = format!(
         "{} **{}**\n{lines}",
         notice.icon(),
@@ -299,8 +460,32 @@ impl Channel {
 
     fn wants(&self, notice: &Notice) -> bool {
         let (on, groups) = self.rules();
+        let group = |g: &Option<String>| {
+            groups.is_empty() || g.as_ref().is_some_and(|g| groups.contains(g))
+        };
         on.contains(&notice.event)
-            && (groups.is_empty() || notice.group.as_ref().is_some_and(|g| groups.contains(g)))
+            && match notice.event {
+                Event::Report => notice.report.iter().any(|s| group(&s.group)),
+                _ => group(&notice.group),
+            }
+    }
+
+    /// Whether it wants this kind of message at all.
+    pub fn hears(&self, event: Event) -> bool {
+        self.rules().0.contains(&event)
+    }
+
+    /// A report with only the backups of the groups of this channel.
+    fn part(&self, notice: &Notice) -> Notice {
+        let groups = self.rules().1;
+        if notice.event != Event::Report || groups.is_empty() {
+            return notice.clone();
+        }
+        let mut part = notice.clone();
+        part.report
+            .retain(|s| s.group.as_ref().is_some_and(|g| groups.contains(g)));
+        part.retitle();
+        part
     }
 
     pub fn send(&self, notice: &Notice) -> Result<()> {
@@ -316,9 +501,7 @@ impl Channel {
                 http::post(&c.url, &headers, &serde_json::to_value(notice)?)
             }
             Self::Telegram(c) => {
-                let lines = notice
-                    .lines(|n| format!("<b>{n}</b>"), escape_slack)
-                    .join("\n");
+                let lines = fit(notice.lines(|n| format!("<b>{n}</b>"), escape_slack), 3800);
                 let title = escape_slack(&notice.title);
                 http::post(
                     &format!("https://api.telegram.org/bot{}/sendMessage", c.bot_token),
@@ -332,9 +515,8 @@ impl Channel {
                 )
             }
             Self::Email(c) => {
-                let lines = notice.lines(str::to_string, str::to_string).join("\n");
                 let title = format!("{} {}", notice.icon(), notice.title);
-                c.send(&c.message(&title, format!("{}\n\n{lines}\n", notice.title))?)
+                c.send(&c.message(&title, notice.text())?)
             }
         }
     }
@@ -374,6 +556,12 @@ impl Email {
     }
 }
 
+/// The daily report of the last 24 hours, to the channels that want it.
+pub fn send_report(config: &Config, state: &State) -> Result<Vec<String>> {
+    let notice = Notice::of_day(config, state, Utc::now() - TimeDelta::hours(24))?;
+    Ok(send(config, &notice))
+}
+
 /// Sends to every channel that wants it. Returns what did not work.
 pub fn send(config: &Config, notice: &Notice) -> Vec<String> {
     config
@@ -381,7 +569,8 @@ pub fn send(config: &Config, notice: &Notice) -> Vec<String> {
         .iter()
         .filter(|channel| channel.wants(notice))
         .filter_map(|channel| {
-            retry(3, || channel.send(notice))
+            let notice = channel.part(notice);
+            retry(3, || channel.send(&notice))
                 .err()
                 .map(|e| format!("cannot notify {}: {e:#}", channel.name()))
         })
@@ -400,7 +589,7 @@ mod tests {
 server: web-1
 storage: {disk: {type: local, path: /b}}
 backups:
-  shop: {group: Shop <b>, source: {type: files, paths: [/a]}}
+  shop: {group: Shop <b>, note: 'Ask @dina', source: {type: files, paths: [/a]}}
   blog: {source: {type: files, paths: [/a]}}
 notifications:
   - {type: slack, webhook_url: 'https://h.test/1', on: [failure]}
@@ -427,6 +616,64 @@ notifications:
             stored_in: vec!["disk".into()],
             phase: String::new(),
         }
+    }
+
+    #[test]
+    fn daily_report() {
+        let c = config();
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path()).unwrap();
+        for status in [Status::Ok, Status::Failed] {
+            let mut done = run("shop", status);
+            done.number = state.start("shop").unwrap();
+            state.finish(&done, None).unwrap();
+        }
+        let notice = Notice::of_day(&c, &state, Utc::now() - TimeDelta::hours(24)).unwrap();
+        assert_eq!(notice.title, "Pulih: Daily report, 1 of 2 had a failure");
+        assert_eq!(notice.icon(), "❌");
+        let text = notice.text();
+        assert!(text.contains("\n\n⚠️ blog: did not run\n"), "{text}");
+        assert!(text.contains("❌ shop: 1 backup, "), "{text}");
+        assert!(
+            text.contains(", 1 failed. Last problem: no <space> @everyone"),
+            "{text}"
+        );
+
+        // Only when asked for, and only the backups of its groups.
+        let (slack, webhook) = (&c.notifications[0], &c.notifications[1]);
+        assert!(!slack.wants(&notice) && !webhook.wants(&notice));
+        let mut c = c;
+        c.notifications = Config::parse(
+            "storage: {disk: {type: local, path: /b}}\nbackups: {shop: {group: Shop <b>, source: \
+             {type: files, paths: [/a]}}}\nnotifications: [{type: webhook, url: 'https://h.test/2', \
+             groups: ['Shop <b>'], on: [failure, report]}]",
+            Path::new("/"),
+        )
+        .unwrap()
+        .notifications;
+        let channel = &c.notifications[0];
+        assert!(channel.wants(&notice) && channel.hears(Event::Report));
+        let part = channel.part(&notice);
+        assert_eq!(part.report.len(), 1);
+        assert_eq!(part.title, "Pulih: Daily report, 1 of 1 had a failure");
+    }
+
+    #[test]
+    fn notes_and_long_messages() {
+        let c = config();
+        let text = Notice::of_run(&c, &run("shop", Status::Failed)).text();
+        assert!(text.ends_with("Note: Ask @dina\n"), "{text}");
+        assert!(
+            !Notice::of_run(&c, &run("blog", Status::Ok))
+                .text()
+                .contains("Note")
+        );
+
+        let lines: Vec<String> = (0..500).map(|n| format!("line {n}")).collect();
+        let short = fit(lines, 1000);
+        assert!(short.chars().count() <= 1000);
+        assert!(short.ends_with(" more") && short.contains("line 0\n"));
+        assert_eq!(fit(vec!["a".into(), "b".into()], 1000), "a\nb");
     }
 
     #[test]

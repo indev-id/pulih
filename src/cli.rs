@@ -179,6 +179,12 @@ enum Command {
     },
     /// Send a test message to every channel
     TestNotify,
+    /// Show how every backup went in the last 24 hours, as the daily report says it
+    Report {
+        /// Also send it to the channels that have `report` in `on`
+        #[arg(long)]
+        send: bool,
+    },
     /// Exit with 0 while `pulih watch` works, for Docker and Kubernetes
     #[command(hide = true)]
     Health,
@@ -333,6 +339,30 @@ fn run(cli: Cli) -> Result<Result<(), Unhealthy>> {
                         println!("{}: {e:#}", channel.name());
                     }
                 }
+            }
+        }
+        Command::Report { send } => {
+            let (config, _) = load()?;
+            let state = State::open(&config.data_dir)?;
+            let notice = Notice::of_day(
+                &config,
+                &state,
+                chrono::Utc::now() - chrono::TimeDelta::hours(24),
+            )?;
+            print!("{}", notice.text());
+            if send {
+                if !config
+                    .notifications
+                    .iter()
+                    .any(|c| c.hears(crate::notify::Event::Report))
+                {
+                    bail!("no channel has `report` in `on`");
+                }
+                let problems = crate::notify::send(&config, &notice);
+                for problem in &problems {
+                    println!("{problem}");
+                }
+                healthy = problems.is_empty();
             }
         }
         Command::Health => {

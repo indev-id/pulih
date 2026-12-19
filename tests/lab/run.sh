@@ -270,12 +270,18 @@ refuses "object lock protects from deletion" "AccessDenied" s3 -X DELETE "http:/
 echo "== Schedule"
 pulih health >/dev/null && fail "health without watch"
 on pulih sh -c "sed -i 's/retries: 0/retries: 0, schedule: \"* * * * *\"/' /work/pulih.yaml"
+on pulih sh -c "sed -i 's|url: \"http://hook:8000\" }|url: \"http://hook:8000\", on: [success, failure, report] }|' /work/pulih.yaml && echo 'report_schedule: \"* * * * *\"' >> /work/pulih.yaml"
 compose exec -d pulih sh -c 'pulih watch 2> /work/watch.log'
 sleep 70
 pulih health >/dev/null || fail "health: $(on pulih cat /work/watch.log)"
 ok "health"
 on pulih grep -q "any: done" /work/watch.log || fail "schedule: $(on pulih cat /work/watch.log)"
 ok "a scheduled backup ran"
+on pulih grep -q "daily report sent" /work/watch.log || fail "report: $(on pulih cat /work/watch.log)"
+# The hook prints JSON over several lines. Only a report has `made`.
+compose logs hook | grep -q '"event": *"report"' && compose logs hook | grep -q '"made": *[0-9]' ||
+    fail "report: $(compose logs hook | tail -5)"
+ok "the daily report arrives"
 on pulih sh -c 'kill -TERM $(pgrep -x pulih); sleep 5; ! pgrep -x pulih' || fail "it does not stop"
 same "it stops when asked" "stopping" "$(on pulih sh -c 'grep -o stopping /work/watch.log')"
 

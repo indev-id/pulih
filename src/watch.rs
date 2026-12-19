@@ -6,7 +6,7 @@ use crate::config::{Config, Schedule};
 use crate::crypt::Keys;
 use crate::http;
 use crate::log;
-use crate::notify::{self, Notice};
+use crate::notify::{self, Event, Notice};
 use crate::state::{Run, State, Status};
 use crate::stop;
 use crate::text;
@@ -19,6 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const VERIFY: &str = "verify";
+const REPORT: &str = "report";
 
 /// When a backup should run next. A time that was missed, because the computer was off, is in
 /// the past, so it runs at once.
@@ -76,6 +77,12 @@ pub fn run(config: &Config, keys: &Keys) -> Result<()> {
     let verify = config.verify_schedule()?;
     if verify.is_some() && state.noted(VERIFY)?.is_none() {
         state.note(VERIFY)?;
+    }
+    let wanted = config.notifications.iter().any(|c| c.hears(Event::Report));
+    let daily = wanted.then(|| config.report_schedule()).transpose()?;
+    // The first report comes at its time, not when Pulih starts.
+    if daily.is_some() && state.noted(REPORT)?.is_none() {
+        state.note(REPORT)?;
     }
 
     let (done, finished) = mpsc::channel::<&str>();
@@ -140,6 +147,20 @@ pub fn run(config: &Config, keys: &Keys) -> Result<()> {
             {
                 state.note(VERIFY)?;
                 verify_all(config, keys, &state);
+            }
+            if let Some(schedule) = &daily
+                && state
+                    .noted(REPORT)?
+                    .and_then(|at| schedule.next(at))
+                    .is_some_and(|at| at <= now)
+            {
+                // Written down first, so that a failure doesn't send it again and again.
+                state.note(REPORT)?;
+                match notify::send_report(config, &state) {
+                    Ok(problems) if problems.is_empty() => log!("daily report sent"),
+                    Ok(problems) => problems.iter().for_each(|p| log!("{p}")),
+                    Err(e) => log!("the daily report: {e:#}"),
+                }
             }
             stop::sleep(Duration::from_secs(5));
         }

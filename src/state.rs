@@ -178,6 +178,18 @@ impl State {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The runs of a backup that started at or after `since`, newest first.
+    pub fn runs_since(&self, backup: &str, since: DateTime<Utc>) -> Result<Vec<Run>> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT number, backup, started, finished, status, id, size, original_size, error,
+                 warnings, stored_in, phase
+             FROM runs WHERE backup = ?1 AND started >= ?2 AND status != 'running'
+             ORDER BY number DESC",
+        )?;
+        let rows = statement.query_map(params![backup, since.timestamp()], run)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The last run that made a backup.
     pub fn last_good(&self, backup: &str) -> Result<Option<Run>> {
         Ok(self
