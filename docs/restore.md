@@ -29,8 +29,8 @@ Pulih downloads the backup, checks it completely, and only then starts.
 | PostgreSQL, one database | Everything is as it was | Replaces what is in the backup, and leaves other tables alone |
 | PostgreSQL, all databases | A part is restored | Not possible. Use a new, empty server |
 | MySQL, MongoDB | A part is restored | Replaces what is in the backup |
-| ClickHouse, Elasticsearch, Typesense | A part is restored | Replaces the tables, indices or collections that are in the backup |
-| Algolia | Everything is as it was. Each index is filled anew and then replaces the old one in one step, so searches keep working | Replaces the indices that are in the backup |
+| ClickHouse, Elasticsearch, Typesense | A part is restored. Typesense makes each collection again right before its documents, so the ones after a failure stay as they were | Replaces the tables, indices or collections that are in the backup |
+| Algolia | Each index is as it was: it is filled anew and then replaces the old one in one step, so searches keep working. If one index fails, those before it are already replaced | Replaces the indices that are in the backup |
 | Consul, Vault | Everything is as it was | Always needed, because it replaces everything |
 | RabbitMQ | A part is restored | Adds to what is there |
 | Redis | A part is restored | Empties the server first |

@@ -2,7 +2,7 @@
 //! own settings, synonyms and rules, and get their records from their primary index again.
 //!
 //! A restore fills a new index and then moves it over the old one in one step, as Algolia
-//! recommends. Searches keep working meanwhile, and a failed restore changes nothing.
+//! recommends. Searches keep working meanwhile, and an index whose restore fails stays as it was.
 
 use super::lines::{self, Names};
 use super::web::{self, Api, Files};
@@ -23,6 +23,8 @@ const BATCH: usize = 5 << 20;
 const RECORDS: usize = 1000;
 const LIMIT: u64 = 1 << 30;
 const JSON: (&str, &str) = ("content-type", "application/json");
+/// Algolia takes up to 5000 tasks that wait. Pulih waits for its own before there are more.
+const WAITING: usize = 500;
 /// Added to the name of the index that is filled first.
 const NEW: &str = "_pulih_restore";
 
@@ -162,6 +164,20 @@ impl Config {
         }
         // Primaries first, so that their replicas find them.
         definitions.sort_by_key(|d| d.primary().is_some());
+        let mut warnings = Vec::new();
+        for definition in &definitions {
+            let hidden = definition.settings.get("unretrievableAttributes");
+            if hidden
+                .and_then(Value::as_array)
+                .is_some_and(|h| !h.is_empty())
+            {
+                warnings.push(format!(
+                    "{} has unretrievableAttributes. Algolia shows them only to the admin key, so \
+                     with another key they are not in the backup",
+                    definition.pulih_algolia
+                ));
+            }
+        }
         for definition in &definitions {
             writeln!(out, "{}", serde_json::to_string(definition)?)?;
         }
@@ -171,7 +187,7 @@ impl Config {
                 records(&api, name, out, work).with_context(|| format!("cannot read {name}"))?;
             lines::end(name, count, out)?;
         }
-        Ok(Vec::new())
+        Ok(warnings)
     }
 
     pub fn restore(&self, input: &mut dyn Read, restore: &Restore) -> Result<Vec<String>> {
@@ -184,6 +200,9 @@ impl Config {
                 Ok(definition) => definitions.push(definition),
                 Err(_) => break,
             }
+        }
+        if !definitions.iter().any(|d| d.primary().is_none()) {
+            bail!("this is not a backup of Algolia, or it has no indices");
         }
         let known = indices(&api)?;
         let taken: Vec<&str> = definitions
@@ -232,6 +251,11 @@ impl Config {
                     {
                         tasks.push(retry(3, || add(&api, &new, &batch))?);
                         (batch, size) = (Vec::new(), 0);
+                        if tasks.len() >= WAITING {
+                            for task in tasks.drain(..) {
+                                wait_for(&api, &new, task, &restore.work)?;
+                            }
+                        }
                     }
                     if let Some(expected) = end {
                         if expected != count {
@@ -263,6 +287,10 @@ impl Config {
             }
         }
 
+        if first || lines::read(&mut input, &mut line)? {
+            bail!("the backup has more after the last index");
+        }
+
         let restored: BTreeSet<&str> = definitions
             .iter()
             .filter(|d| d.primary().is_none())
@@ -277,10 +305,16 @@ impl Config {
                      index of its own without records"
                 ));
             }
-            let tasks = configure(&api, name, definition)
-                .with_context(|| format!("cannot restore the settings of {name}"))?;
-            for task in tasks {
-                wait_for(&api, name, task, &restore.work)?;
+            // The records are already back. A replica that refuses a setting should not hide that.
+            let configured = configure(&api, name, definition).and_then(|tasks| {
+                tasks
+                    .into_iter()
+                    .try_for_each(|task| wait_for(&api, name, task, &restore.work))
+            });
+            if let Err(error) = configured {
+                warnings.push(format!(
+                    "the settings, synonyms or rules of the replica {name} were not restored: {error:#}"
+                ));
             }
         }
         Ok(warnings)
@@ -442,7 +476,8 @@ fn wait_for(api: &Api, name: &str, task: u64, work: &Work) -> Result<()> {
     let path = index(name, &format!("/task/{task}"));
     for attempt in 0u32.. {
         work.deadline.check()?;
-        let answer: Value = serde_json::from_slice(&api.get_bytes(&path, 1 << 20)?)?;
+        let answer = retry(3, || api.get_bytes(&path, 1 << 20))?;
+        let answer: Value = serde_json::from_slice(&answer)?;
         if answer["status"] == "published" {
             return Ok(());
         }

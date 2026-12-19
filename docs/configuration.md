@@ -115,9 +115,13 @@ backups:
 - Search indices are often built from your database. A backup still helps when building them again
   takes hours, or when they hold what the database doesn't, such as synonyms and rules.
 - Typesense: API keys and analytics rules aren't saved, because Typesense doesn't show keys again.
-  With `collections`, only the synonym and curation sets that those collections use are saved.
+  With `collections`, only the synonym and curation sets that those collections use are saved, and
+  all stopwords and presets, because any search may use them. Collections that reference others
+  are restored after them.
 - Algolia: for backups, a key with only `listIndexes`, `browse` and `settings` is enough. A restore
   needs the admin key. Give it only then, for example `ALGOLIA_API_KEY=… pulih restore algolia`.
+  Algolia shows attributes in `unretrievableAttributes` only to the admin key. If an index has them,
+  back it up with the admin key, or they are missing from the backup. Pulih warns about this.
   Records count as operations in your plan, both when they are read and when they are restored.
 - All that are reached over `https://` take a `ca_file`, if their certificate isn't a public one.
 

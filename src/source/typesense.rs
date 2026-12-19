@@ -159,6 +159,37 @@ fn portable(kind: Kind, mut body: Value) -> Value {
     body
 }
 
+/// Names of collections, each after those it references: Typesense refuses a document whose
+/// reference it can't find.
+fn ordered(collections: &BTreeMap<String, Value>) -> Vec<&str> {
+    fn visit<'a>(
+        name: &'a str,
+        all: &'a BTreeMap<String, Value>,
+        done: &mut Vec<&'a str>,
+        path: &mut Vec<&'a str>,
+    ) {
+        // A loop of references can't be ordered. Typesense takes it with `async_reference`.
+        if done.contains(&name) || path.contains(&name) {
+            return;
+        }
+        path.push(name);
+        let fields = all[name]["fields"].as_array().into_iter().flatten();
+        for reference in fields.filter_map(|f| f["reference"].as_str()) {
+            let target = reference.split('.').next().unwrap_or_default();
+            if let Some((target, _)) = all.get_key_value(target) {
+                visit(target, all, done, path);
+            }
+        }
+        path.pop();
+        done.push(name);
+    }
+    let mut done = Vec::new();
+    for name in collections.keys() {
+        visit(name, collections, &mut done, &mut Vec::new());
+    }
+    done
+}
+
 /// The synonyms or curations inside a collection, before Typesense 30.
 fn inside(api: &Api, kind: Kind, collection: &str) -> Result<Vec<Definition>> {
     let list = if kind == Kind::Synonym {
@@ -233,7 +264,9 @@ impl Config {
             Kind::Preset,
         ] {
             for (name, body) in all(api, kind)? {
+                // Stopwords and presets are small, and any search may use them.
                 let wanted = everything
+                    || matches!(kind, Kind::Stopwords | Kind::Preset)
                     || (kind == Kind::SynonymSet && synonym_sets.contains(name.as_str()))
                     || (kind == Kind::CurationSet && curation_sets.contains(name.as_str()));
                 if wanted {
@@ -241,8 +274,9 @@ impl Config {
                 }
             }
         }
-        for (name, body) in &collections {
-            definitions.push(Definition::new(Kind::Collection, name, body.clone()));
+        for name in ordered(&collections) {
+            let body = collections[name].clone();
+            definitions.push(Definition::new(Kind::Collection, name, body));
         }
         for name in collections.keys() {
             definitions.extend(inside(api, Kind::Synonym, name)?);
@@ -285,6 +319,9 @@ impl Config {
                 .with_context(|| format!("cannot read {name}"))?
             {
                 work.deadline.check()?;
+                if line.iter().all(u8::is_ascii_whitespace) {
+                    continue;
+                }
                 out.write_all(&line)?;
                 out.write_all(b"\n")?;
                 count += 1;
@@ -304,6 +341,12 @@ impl Config {
                 Ok(definition) => definitions.push(definition),
                 Err(_) => break,
             }
+        }
+        if !definitions
+            .iter()
+            .any(|d| d.pulih_typesense == Kind::Collection)
+        {
+            bail!("this is not a backup of Typesense, or it has no collections");
         }
 
         // What is already there, and different.
@@ -343,17 +386,10 @@ impl Config {
                 .with_context(|| format!("cannot create {}", definition.name))?;
             Ok(())
         };
-        let before = |d: &&Definition| d.pulih_typesense <= Kind::Collection;
-        for definition in definitions.iter().filter(before) {
-            if definition.pulih_typesense == Kind::Collection
-                && there
-                    .get(&Kind::Collection)
-                    .is_some_and(|c| c.contains_key(&definition.name))
-            {
-                let path = format!("/collections/{}", encode(&definition.name));
-                api.send(Method::DELETE, &path, &[], ())
-                    .with_context(|| format!("cannot delete {}", definition.name))?;
-            }
+        for definition in definitions
+            .iter()
+            .filter(|d| d.pulih_typesense < Kind::Collection)
+        {
             create(definition)?;
         }
 
@@ -364,6 +400,16 @@ impl Config {
         let mut first = !line.is_empty();
         for collection in collections {
             let name = &collection.name;
+            // Made again right before its documents, so a failure leaves the others as they were.
+            if there
+                .get(&Kind::Collection)
+                .is_some_and(|c| c.contains_key(name))
+            {
+                let path = format!("/collections/{}", encode(name));
+                api.send(Method::DELETE, &path, &[], ())
+                    .with_context(|| format!("cannot delete {name}"))?;
+            }
+            create(collection)?;
             let mut batch = Vec::new();
             let mut count = 0;
             loop {
@@ -390,7 +436,13 @@ impl Config {
                 }
             }
         }
-        for definition in definitions.iter().filter(|d| !before(d)) {
+        if first || lines::read(&mut input, &mut line)? {
+            bail!("the backup has more after the last collection");
+        }
+        for definition in definitions
+            .iter()
+            .filter(|d| d.pulih_typesense > Kind::Collection)
+        {
             create(definition)?;
         }
         Ok(Vec::new())
@@ -464,6 +516,22 @@ mod tests {
         let document = r#"{"pulih_typesense":"alias","name":"x","body":{},"id":"1"}"#;
         assert!(serde_json::from_str::<Definition>(document).is_err());
         assert_eq!(definition.place().1, "/collections/b/synonyms/s1");
+    }
+
+    #[test]
+    fn references_first() {
+        let refers = |to: &str| json!({"fields": [{"name": "x", "reference": format!("{to}.id")}]});
+        let collections = BTreeMap::from([
+            ("a_reviews".to_string(), refers("books")),
+            ("books".to_string(), refers("people")),
+            ("loop".to_string(), refers("loop")),
+            ("people".to_string(), json!({"fields": []})),
+            ("z".to_string(), refers("missing")),
+        ]);
+        assert_eq!(
+            ordered(&collections),
+            ["people", "books", "a_reviews", "loop", "z"]
+        );
     }
 
     #[test]

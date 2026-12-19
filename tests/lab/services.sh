@@ -96,6 +96,11 @@ for server in typesense typesense29; do
         ts $server '/collections/books/documents/import?action=create' -X POST --data-binary @- | grep -v '"success":true' && fail "import"
     ts $server /aliases/current -X PUT -d '{"collection_name": "books"}' >/dev/null
 done
+# Sorted before what it references, so it has to be restored after it.
+ts typesense /collections -X POST -d '{"name": "a_reviews", "fields": [{"name": "text", "type": "string"},
+    {"name": "book_id", "type": "string", "reference": "books.id"}]}' >/dev/null
+printf '{"id":"r%d","text":"good","book_id":"%d"}\n' 1 1 2 2 3 3 |
+    ts typesense '/collections/a_reviews/documents/import?action=create' -X POST --data-binary @- | grep -v '"success":true' && fail "import"
 ts typesense29 /collections/books/synonyms/sea -X PUT -d '{"synonyms": ["sea", "ocean"]}' >/dev/null
 ts typesense29 /collections/books/overrides/top -X PUT -d '{"rule": {"query": "dune", "match": "exact"}, "includes": [{"id": "7", "position": 1}]}' >/dev/null
 for i in 1 2 3; do on etcd etcdctl put "key$i" "value$i" >/dev/null; done
@@ -135,7 +140,10 @@ tssum() {
         ts $1 "/collections/books/documents/search?$q" | sed 's/"search_time_ms":[0-9]*//'; echo
     done
     ts $1 /aliases; ts $1 /collections/authors/documents/export | wc -l
-    if [ $1 = typesense ]; then for path in synonym_sets/words synonym_sets/unused curation_sets/pins stopwords/common presets/plain; do ts $1 /$path; done
+    if [ $1 = typesense ]; then
+        ts $1 '/collections/a_reviews/documents/search?q=*&filter_by=$books(id:*)&include_fields=$books(title)' |
+            sed 's/"search_time_ms":[0-9]*//'; echo
+        for path in synonym_sets/words synonym_sets/unused curation_sets/pins stopwords/common presets/plain; do ts $1 /$path; done
     else ts $1 /collections/books/synonyms; ts $1 /collections/books/overrides; fi
 }
 rabbitsum() { rabbit list_queues name durable; rabbit list_vhosts | sort; rabbit list_users | sort; rabbit authenticate_user clerk pw; }
@@ -168,7 +176,7 @@ refuses "algolia has no --to" "change app_id" pulih restore algolia --yes --to x
 ts typesense /collections/books/documents/5 -X DELETE >/dev/null
 ts typesense /synonym_sets/words -X PUT -d '{"items": [{"id": "sea", "synonyms": ["changed"]}]}' >/dev/null
 restore typesense --overwrite; same "typesense, over the old one" "$ts_before" "$(tssum typesense)"
-for c in books authors; do ts typesense /collections/$c -X DELETE >/dev/null; done
+for c in a_reviews books authors; do ts typesense /collections/$c -X DELETE >/dev/null; done
 for path in /aliases/current /synonym_sets/words /synonym_sets/unused /curation_sets/pins /stopwords/common /presets/plain; do ts typesense $path -X DELETE >/dev/null; done
 restore typesense; same "typesense, into an empty server" "$ts_before" "$(tssum typesense)"
 ts typesense /collections/books -X DELETE >/dev/null; ts typesense /synonym_sets/unused -X DELETE >/dev/null
