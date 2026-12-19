@@ -656,11 +656,21 @@ mod credentials {
 
 /// Whether two addresses are the same bucket and folder, so that a bucket is not copied into
 /// itself.
-pub fn overlaps(a: &Config, b: &Config) -> bool {
+pub fn overlaps(source: &Config, storage: &Config) -> bool {
     let place = |c: &Config| c.endpoint.as_deref().and_then(|e| Url::parse(e).ok());
-    let inside = |outer: &str, inner: &str| {
-        let outer = outer.trim_end_matches('/');
-        outer.is_empty() || inner == outer || inner.starts_with(&format!("{outer}/"))
+    // Backups are stored under this, and a source takes every key that starts with its prefix.
+    let stored = match storage.prefix.trim_end_matches('/') {
+        "" => String::new(),
+        prefix => format!("{prefix}/"),
     };
-    a.bucket == b.bucket && place(a) == place(b) && inside(&a.prefix, &b.prefix)
+    let prefixes = if source.prefixes.is_empty() {
+        std::slice::from_ref(&source.prefix)
+    } else {
+        &source.prefixes[..]
+    };
+    source.bucket == storage.bucket
+        && place(source) == place(storage)
+        && prefixes
+            .iter()
+            .any(|p| stored.starts_with(p.as_str()) || p.starts_with(&stored))
 }

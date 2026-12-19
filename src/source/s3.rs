@@ -134,6 +134,11 @@ impl Selection {
         })
     }
 
+    /// `None` for the whole bucket.
+    fn describe(&self) -> Option<String> {
+        (self.prefixes != [""]).then(|| self.prefixes.join(", "))
+    }
+
     fn wanted(&self, object: &Object) -> bool {
         let recent = |since| object.modified.is_none_or(|m| m >= since);
         !self.exclude.is_match(&object.key) && self.since.is_none_or(recent)
@@ -144,9 +149,10 @@ pub fn dump(config: &Config, out: &mut dyn Write, work: &Work) -> Result<Vec<Str
     let s3 = S3::new(config)?;
     let selection = Selection::new(config)?;
     let mut tar = Builder::new(out);
-    let (mut vanished, mut number) = (0, 0);
+    let (mut vanished, mut number, mut found) = (0, 0, 0);
     for prefix in &selection.prefixes {
         s3.list(prefix, |page| {
+            found += page.len();
             let (small, big): (Vec<Object>, Vec<Object>) = page
                 .into_iter()
                 .filter(|o| selection.wanted(o))
@@ -177,12 +183,23 @@ pub fn dump(config: &Config, out: &mut dyn Write, work: &Work) -> Result<Vec<Str
         })?;
     }
     tar.finish()?;
-    Ok(match vanished {
-        0 => Vec::new(),
-        n => vec![format!(
-            "{n} objects were deleted while the bucket was read"
-        )],
-    })
+    let mut warnings = Vec::new();
+    if vanished > 0 {
+        warnings.push(format!(
+            "{vanished} objects were deleted while the bucket was read"
+        ));
+    }
+    // A typo in a prefix or pattern would otherwise give an empty backup every time. With
+    // newer_than alone, a quiet day is normal.
+    if found == 0 {
+        warnings.push(match selection.describe() {
+            None => format!("the bucket {} is empty", s3.name()),
+            Some(prefixes) => format!("the bucket {} has nothing under {prefixes}", s3.name()),
+        });
+    } else if number == 0 && vanished == 0 && config.newer_than.is_none() {
+        warnings.push("exclude leaves out every object, so nothing was saved".into());
+    }
+    Ok(warnings)
 }
 
 /// Reads the original key and details of an entry.
@@ -305,6 +322,21 @@ mod tests {
         assert!(!selection.wanted(&object("x.tmp", Some(1))));
         assert!(!selection.wanted(&object("c/cache/1/2", Some(1))));
         assert!(selection.wanted(&object("a/cache/1", Some(1))));
+        assert_eq!(selection.describe().unwrap(), "a/, c/");
+
+        // Stored inside what it saves.
+        let storage: Config = serde_yaml_ng::from_str("{bucket: b, prefix: backups}").unwrap();
+        let overlaps = |source: &str| {
+            let source: Config = serde_yaml_ng::from_str(source).unwrap();
+            crate::storage::s3::overlaps(&source, &storage)
+        };
+        assert!(overlaps("{bucket: b}"));
+        assert!(overlaps("{bucket: b, prefix: back}"));
+        assert!(overlaps("{bucket: b, prefixes: [photos/, backups/]}"));
+        assert!(overlaps("{bucket: b, prefixes: [backups/old/]}"));
+        assert!(!overlaps("{bucket: b, prefixes: [photos/, backupsx/]}"));
+        assert!(!overlaps("{bucket: other}"));
+
         let both: Config =
             serde_yaml_ng::from_str("{bucket: b, prefix: x/, prefixes: [y/]}").unwrap();
         assert!(both.check().is_err());
