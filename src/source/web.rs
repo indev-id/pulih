@@ -113,7 +113,7 @@ impl Api {
     }
 
     fn refusal(&self, response: Response<Body>) -> anyhow::Error {
-        let status = response.status();
+        let status = response.status().as_u16();
         let mut text = Vec::new();
         let _ = response
             .into_body()
@@ -121,10 +121,15 @@ impl Api {
             .take(1 << 16)
             .read_to_end(&mut text);
         let text = text::clean(&String::from_utf8_lossy(&text), &self.secrets);
-        match status.as_u16() {
-            300..400 => anyhow!("the server sends us to another address; use that one in `url`"),
-            code if text.is_empty() => anyhow!("the server answered {code}"),
-            code => anyhow!("the server answered {code}: {text}"),
+        anyhow::Error::new(Refused { status, text })
+    }
+
+    /// `None` when the server doesn't have it, such as an older version.
+    pub fn get_found(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+        match self.get(path) {
+            Ok(response) => read(response, limit).map(Some),
+            Err(e) if e.downcast_ref::<Refused>().is_some_and(|r| r.status == 404) => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
@@ -152,6 +157,28 @@ impl Api {
         text::clean(text, &self.secrets)
     }
 }
+
+/// The server answered, but not with success.
+#[derive(Debug)]
+pub struct Refused {
+    pub status: u16,
+    text: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.status {
+            300..400 => write!(
+                f,
+                "the server sends us to another address; use that one in `url`"
+            ),
+            code if self.text.is_empty() => write!(f, "the server answered {code}"),
+            code => write!(f, "the server answered {code}: {}", self.text),
+        }
+    }
+}
+
+impl std::error::Error for Refused {}
 
 pub fn read(response: Response<Body>, limit: u64) -> Result<Vec<u8>> {
     let mut data = Vec::new();

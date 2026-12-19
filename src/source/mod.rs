@@ -1,11 +1,13 @@
 //! What can be backed up. Every source writes one stream, and reads the same stream to restore.
 
+mod algolia;
 mod attributes;
 mod clickhouse;
 mod command;
 mod elasticsearch;
 mod etcd;
 mod files;
+mod lines;
 mod mongodb;
 mod mysql;
 mod postgres;
@@ -15,6 +17,7 @@ mod rdb;
 mod redis;
 mod s3;
 mod sqlite;
+mod typesense;
 mod web;
 
 use crate::stop::Deadline;
@@ -42,6 +45,8 @@ pub enum Source {
     Clickhouse(clickhouse::Config),
     #[serde(alias = "opensearch")]
     Elasticsearch(elasticsearch::Config),
+    Typesense(typesense::Config),
+    Algolia(algolia::Config),
     Etcd(etcd::Config),
     Consul(raft::Config),
     #[serde(alias = "openbao")]
@@ -85,6 +90,8 @@ impl Source {
             Self::Sqlite(_) => Ok(()),
             Self::Clickhouse(c) => c.check(),
             Self::Elasticsearch(c) => c.check(),
+            Self::Typesense(c) => c.check(),
+            Self::Algolia(c) => c.check(),
             Self::Etcd(c) => c.check(),
             Self::Consul(c) | Self::Vault(c) => c.check(),
             Self::Rabbitmq(c) => c.check(),
@@ -108,6 +115,8 @@ impl Source {
             Self::Sqlite(_) => "sqlite",
             Self::Clickhouse(_) => "clickhouse",
             Self::Elasticsearch(_) => "elasticsearch",
+            Self::Typesense(_) => "typesense",
+            Self::Algolia(_) => "algolia",
             Self::Etcd(_) => "etcd",
             Self::Consul(_) => "consul",
             Self::Vault(_) => "vault",
@@ -125,6 +134,7 @@ impl Source {
             Self::Postgres(_) => "dump",
             Self::Mysql(_) | Self::Clickhouse(_) => "sql",
             Self::Elasticsearch(_) => "ndjson",
+            Self::Typesense(_) | Self::Algolia(_) => "jsonl",
             Self::Etcd(_) => "snapshot",
             Self::Consul(_) | Self::Vault(_) => "tgz",
             Self::Rabbitmq(_) => "json",
@@ -157,6 +167,8 @@ impl Source {
             Self::Sqlite(c) => c.path.display().to_string(),
             Self::Clickhouse(c) => redact(&c.url),
             Self::Elasticsearch(c) => redact(&c.url),
+            Self::Typesense(c) => redact(&c.url),
+            Self::Algolia(c) => c.describe(),
             Self::Etcd(c) => redact(&c.url),
             Self::Consul(c) | Self::Vault(c) => redact(&c.url),
             Self::Rabbitmq(c) => redact(&c.url),
@@ -172,6 +184,7 @@ impl Source {
             Self::Sqlite(c) => vec![&mut c.path],
             Self::Clickhouse(c) => c.ca_file.iter_mut().collect(),
             Self::Elasticsearch(c) => c.ca_file.iter_mut().collect(),
+            Self::Typesense(c) => c.ca_file.iter_mut().collect(),
             Self::Consul(c) | Self::Vault(c) => c.ca_file.iter_mut().collect(),
             Self::Rabbitmq(c) => c.ca_file.iter_mut().collect(),
             Self::Etcd(c) => c
@@ -236,6 +249,8 @@ impl Source {
             Self::Sqlite(c) => c.dump(out, work),
             Self::Clickhouse(c) => c.dump(out, work),
             Self::Elasticsearch(c) => c.dump(out, work),
+            Self::Typesense(c) => c.dump(out, work),
+            Self::Algolia(c) => c.dump(out, work),
             Self::Etcd(c) => c.dump(out, work),
             Self::Consul(c) => c.dump(&raft::CONSUL, out, work),
             Self::Vault(c) => c.dump(&raft::VAULT, out, work),
@@ -255,6 +270,8 @@ impl Source {
             Self::Sqlite(c) => c.restore(input, restore),
             Self::Clickhouse(c) => c.restore(input, restore),
             Self::Elasticsearch(c) => c.restore(input, restore),
+            Self::Typesense(c) => c.restore(input, restore),
+            Self::Algolia(c) => c.restore(input, restore),
             Self::Etcd(c) => c.restore(input, restore),
             Self::Consul(c) => c.restore(&raft::CONSUL, input, restore),
             Self::Vault(c) => c.restore(&raft::VAULT, input, restore),
@@ -275,6 +292,8 @@ impl Source {
             Self::Sqlite(c) => c.test(),
             Self::Clickhouse(c) => c.test(),
             Self::Elasticsearch(c) => c.test(),
+            Self::Typesense(c) => c.test(),
+            Self::Algolia(c) => c.test(),
             Self::Etcd(c) => c.test(),
             Self::Consul(c) => c.test(&raft::CONSUL),
             Self::Vault(c) => c.test(&raft::VAULT),
@@ -320,6 +339,11 @@ impl Source {
             "elasticsearch" => {
                 Self::Elasticsearch(elasticsearch::Config::at(to, old!(Elasticsearch)))
             }
+            "typesense" => Self::Typesense(typesense::Config::at(to, old!(Typesense))),
+            "algolia" => bail!(
+                "Algolia has no --to. To restore into another application, change app_id in the \
+                 configuration"
+            ),
             "consul" => Self::Consul(raft::Config::at(to, old!(Consul))),
             "vault" => Self::Vault(raft::Config::at(to, old!(Vault))),
             "rabbitmq" => Self::Rabbitmq(rabbitmq::Config::at(to, old!(Rabbitmq))),

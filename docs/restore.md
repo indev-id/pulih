@@ -29,7 +29,8 @@ Pulih downloads the backup, checks it completely, and only then starts.
 | PostgreSQL, one database | Everything is as it was | Replaces what is in the backup, and leaves other tables alone |
 | PostgreSQL, all databases | A part is restored | Not possible. Use a new, empty server |
 | MySQL, MongoDB | A part is restored | Replaces what is in the backup |
-| ClickHouse, Elasticsearch | A part is restored | Replaces the tables or indices that are in the backup |
+| ClickHouse, Elasticsearch, Typesense | A part is restored | Replaces the tables, indices or collections that are in the backup |
+| Algolia | Everything is as it was. Each index is filled anew and then replaces the old one in one step, so searches keep working | Replaces the indices that are in the backup |
 | Consul, Vault | Everything is as it was | Always needed, because it replaces everything |
 | RabbitMQ | A part is restored | Adds to what is there |
 | Redis | A part is restored | Empties the server first |
@@ -80,6 +81,7 @@ You need the private key and access to the storage. Nothing else: no history, no
 | Vault | `.tgz` | `vault operator raft snapshot restore -force vault.tgz` |
 | RabbitMQ | `.json` | `rabbitmqctl import_definitions queues.json` |
 | Elasticsearch | `.ndjson` | The documents are in the format of `_bulk`, after the definitions of the indices |
+| Typesense, Algolia | `.jsonl` | One JSON line for each definition, then the documents of each collection or index, each followed by a line that counts them |
 | MongoDB | `.archive` | `mongorestore --archive=shop.archive` |
 | Redis | `.rdb` | Start Redis with it as `dump.rdb` |
 | SQLite | `.db` | Use it as it is |

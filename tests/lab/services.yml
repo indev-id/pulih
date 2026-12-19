@@ -27,6 +27,22 @@ services:
       OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
       cluster.routing.allocation.disk.threshold_enabled: "false"
     healthcheck: { <<: *ready, test: [CMD, curl, -sf, "http://localhost:9200/_cluster/health?wait_for_status=yellow"] }
+  typesense:
+    image: typesense/typesense:30.1
+    command: [--data-dir=/tmp, --api-key=ts-secret]
+  typesense29:
+    image: typesense/typesense:29.0
+    command: [--data-dir=/tmp, --api-key=ts-secret]
+  algolia:
+    image: python:3-alpine
+    command: [python3, /algolia.py]
+    volumes: ["./algolia.py:/algolia.py:ro"]
+    healthcheck: { <<: *ready, test: [CMD, wget, -q, -O-, "http://127.0.0.1:8000/lab/summary"] }
+  # Typesense has no curl inside.
+  client:
+    image: curlimages/curl:8.17.0
+    entrypoint: [sleep, infinity]
+    init: true
   certificates:
     image: alpine/openssl
     user: "0"
