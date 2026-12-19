@@ -80,7 +80,12 @@ impl Destination {
     pub fn check(&self) -> Result<()> {
         match self {
             Self::Local(_) => Ok(()),
-            Self::S3(c) => c.check(),
+            Self::S3(c) => {
+                if !c.prefixes.is_empty() || !c.exclude.is_empty() || c.newer_than.is_some() {
+                    anyhow::bail!("prefixes, exclude and newer_than belong to a backup's `source`");
+                }
+                c.check()
+            }
             Self::Sftp(c) => c.check(),
         }
     }

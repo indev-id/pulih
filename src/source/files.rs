@@ -2,7 +2,7 @@
 
 use super::{Restore, Work, attributes};
 use anyhow::{Context, Result, bail};
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::GlobSet;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -73,22 +73,7 @@ impl Config {
     }
 
     fn excluded(&self) -> Result<GlobSet> {
-        let mut set = GlobSetBuilder::new();
-        for pattern in &self.exclude {
-            // `*.log` means at any depth. A pattern with a slash means exactly that.
-            let full = if pattern.contains('/') {
-                pattern.clone()
-            } else {
-                format!("**/{pattern}")
-            };
-            set.add(
-                GlobBuilder::new(&full)
-                    .literal_separator(true)
-                    .build()
-                    .with_context(|| format!("exclude: `{pattern}` is not a valid pattern"))?,
-            );
-        }
-        Ok(set.build()?)
+        super::exclusions(&self.exclude)
     }
 
     pub fn dump(&self, out: &mut dyn Write, work: &Work) -> Result<Vec<String>> {

@@ -123,9 +123,9 @@ grep -q "✗ backup broken" "$temporary/check" || fail "check: $(cat "$temporary
 same "check finds only the broken one" 1 "$(grep -c '✗' "$temporary/check")"
 grep -q wrongsecret "$temporary/check" && fail "a password was printed"
 output=$(pulih backup 2>&1) && fail "a failed backup must be visible in the exit code"
-same "13 of 14 backups work" 13 "$(echo "$output" | grep -c ': done')" || echo "$output"
+same "15 of 16 backups work" 15 "$(echo "$output" | grep -c ': done')" || echo "$output"
 case "$output" in *wrongsecret*) fail "a password was printed" ;; esac
-same "notifications arrive" 14 "$(compose logs hook | grep -c HOOK)"
+same "notifications arrive" 16 "$(compose logs hook | grep -c HOOK)"
 same "status reports the failure" 1 "$(pulih status --json | grep -c '"state": "failed"')"
 same "stored in three places" "cloud, disk, server" "$(pulih list pg | tail -1 | sed 's/.*yes  *//')"
 same "the group is kept" 3 "$(pulih list --group shop --json | grep -c '"id"')"
@@ -193,6 +193,17 @@ case "$headers" in *text/special*) ok "the content type of an object" ;; *) fail
 case "$headers" in *[Oo]wner:\ me*) ok "the metadata of an object" ;; *) fail "$headers" ;; esac
 pulih restore bucket --yes --to /work/bucket 2>>"$temporary/log"
 same "a bucket, into a folder" 7 "$(on pulih cat /work/bucket/many/7)"
+
+for key in part/old.txt part/old.skip part/cache/x part/deep/d.txt also/a.txt other/no.txt; do
+    echo "$key" | s3 -X PUT --data-binary @- "http://s3:9000/uploads/$key"
+done
+sleep 5
+for key in part/new.txt part/new.skip; do echo "$key" | s3 -X PUT --data-binary @- "http://s3:9000/uploads/$key"; done
+case "$(pulih check 2>&1)" in *"bucket-recent saves only objects changed in the last 3s"*) ok "check mentions newer_than" ;; *) fail "no note about newer_than" ;; esac
+pulih backup bucket-part bucket-recent 2>>"$temporary/log"
+inside() { pulih restore "$1" --yes --to "/work/$1" 2>>"$temporary/log"; on pulih sh -c "cd /work/$1 && find . -type f | sort | tr '\n' ' '"; }
+same "a bucket, some folders without some patterns" "./also/a.txt ./part/deep/d.txt ./part/new.txt ./part/old.txt " "$(inside bucket-part)"
+same "a bucket, only the newest objects" "./part/new.skip ./part/new.txt " "$(inside bucket-recent)"
 
 on pulih rm -r /work/files
 pulih restore files --yes --from cloud --to / --overwrite 2>>"$temporary/log"

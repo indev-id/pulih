@@ -54,7 +54,8 @@ pub enum Source {
     Rabbitmq(rabbitmq::Config),
     #[serde(alias = "snapshot", alias = "folder")]
     Files(files::Config),
-    S3(storage::s3::Config),
+    // Much bigger than the others.
+    S3(Box<storage::s3::Config>),
     Command(command::Config),
 }
 
@@ -350,12 +351,12 @@ impl Source {
             "files" => Self::Files(files::Config::at(to)),
             // A bucket from `storage`, or a folder.
             "s3" => match storage.get(to) {
-                Some(Destination::S3(c)) => Self::S3(storage::s3::Config {
+                Some(Destination::S3(c)) => Self::S3(Box::new(storage::s3::Config {
                     keep: None,
                     object_lock_days: None,
                     storage_class: None,
                     ..c.clone()
-                }),
+                })),
                 Some(_) => bail!("the storage `{to}` is not S3"),
                 None if to.contains('/') || to == "." => Self::Files(files::Config::at(to)),
                 None => bail!(
@@ -369,6 +370,26 @@ impl Source {
         source.check().context("--to")?;
         Ok(source)
     }
+}
+
+/// Patterns of what to leave out. `*.log` means at any depth, and a pattern with a slash means
+/// exactly that.
+pub fn exclusions(patterns: &[String]) -> Result<globset::GlobSet> {
+    let mut set = globset::GlobSetBuilder::new();
+    for pattern in patterns {
+        let full = if pattern.contains('/') {
+            pattern.clone()
+        } else {
+            format!("**/{pattern}")
+        };
+        set.add(
+            globset::GlobBuilder::new(&full)
+                .literal_separator(true)
+                .build()
+                .with_context(|| format!("exclude: `{pattern}` is not a valid pattern"))?,
+        );
+    }
+    Ok(set.build()?)
 }
 
 /// The parts of a database URL.

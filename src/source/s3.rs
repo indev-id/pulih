@@ -4,6 +4,8 @@
 use super::{Restore, Work};
 use crate::storage::s3::{Config, Header, KEPT_HEADERS, Object, S3};
 use anyhow::{Context, Result, bail};
+use chrono::{DateTime, TimeDelta, Utc};
+use globset::GlobSet;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::thread;
@@ -96,37 +98,84 @@ fn append(tar: &mut Builder<&mut dyn Write>, mut object: Loaded, number: u64) ->
     Ok(())
 }
 
-pub fn dump(config: &Config, out: &mut dyn Write, work: &Work) -> Result<Vec<String>> {
-    let s3 = S3::new(config)?;
-    let mut tar = Builder::new(out);
-    let (mut vanished, mut number) = (0, 0);
-    s3.list(s3.prefix(), |page| {
-        let (small, big): (Vec<Object>, Vec<Object>) =
-            page.into_iter().partition(|o| o.size <= SMALL);
-        for group in small.chunks(TOGETHER).chain(big.chunks(1)) {
-            work.deadline.check()?;
-            let loaded: Vec<Result<Option<Loaded>>> = thread::scope(|scope| {
-                let tasks: Vec<_> = group
-                    .iter()
-                    .map(|object| scope.spawn(|| load(&s3, object)))
-                    .collect();
-                tasks
-                    .into_iter()
-                    .map(|t| t.join().unwrap_or_else(|_| bail!("a download failed")))
-                    .collect()
-            });
-            for object in loaded {
-                match object? {
-                    Some(object) => {
-                        number += 1;
-                        append(&mut tar, object, number)?;
-                    }
-                    None => vanished += 1,
-                }
+/// Which objects are saved.
+struct Selection {
+    prefixes: Vec<String>,
+    exclude: GlobSet,
+    since: Option<DateTime<Utc>>,
+}
+
+impl Selection {
+    fn new(config: &Config) -> Result<Self> {
+        let mut prefixes = if config.prefixes.is_empty() {
+            vec![config.prefix.clone()]
+        } else {
+            config.prefixes.clone()
+        };
+        // One inside another would be saved twice.
+        prefixes.sort();
+        let mut kept: Vec<String> = Vec::new();
+        for prefix in prefixes {
+            if !kept.iter().any(|k| prefix.starts_with(k.as_str())) {
+                kept.push(prefix);
             }
         }
-        Ok(())
-    })?;
+        let since = match &config.newer_than {
+            Some(time) => {
+                let time = TimeDelta::from_std(crate::text::duration(time)?)?;
+                Some(Utc::now() - time)
+            }
+            None => None,
+        };
+        Ok(Self {
+            prefixes: kept,
+            exclude: super::exclusions(&config.exclude)?,
+            since,
+        })
+    }
+
+    fn wanted(&self, object: &Object) -> bool {
+        let recent = |since| object.modified.is_none_or(|m| m >= since);
+        !self.exclude.is_match(&object.key) && self.since.is_none_or(recent)
+    }
+}
+
+pub fn dump(config: &Config, out: &mut dyn Write, work: &Work) -> Result<Vec<String>> {
+    let s3 = S3::new(config)?;
+    let selection = Selection::new(config)?;
+    let mut tar = Builder::new(out);
+    let (mut vanished, mut number) = (0, 0);
+    for prefix in &selection.prefixes {
+        s3.list(prefix, |page| {
+            let (small, big): (Vec<Object>, Vec<Object>) = page
+                .into_iter()
+                .filter(|o| selection.wanted(o))
+                .partition(|o| o.size <= SMALL);
+            for group in small.chunks(TOGETHER).chain(big.chunks(1)) {
+                work.deadline.check()?;
+                let loaded: Vec<Result<Option<Loaded>>> = thread::scope(|scope| {
+                    let tasks: Vec<_> = group
+                        .iter()
+                        .map(|object| scope.spawn(|| load(&s3, object)))
+                        .collect();
+                    tasks
+                        .into_iter()
+                        .map(|t| t.join().unwrap_or_else(|_| bail!("a download failed")))
+                        .collect()
+                });
+                for object in loaded {
+                    match object? {
+                        Some(object) => {
+                            number += 1;
+                            append(&mut tar, object, number)?;
+                        }
+                        None => vanished += 1,
+                    }
+                }
+            }
+            Ok(())
+        })?;
+    }
     tar.finish()?;
     Ok(match vanished {
         0 => Vec::new(),
@@ -159,16 +208,18 @@ fn details<R: Read>(entry: &mut tar::Entry<R>) -> Result<(String, Vec<Header>)> 
 pub fn restore(config: &Config, input: &mut dyn Read, restore: &Restore) -> Result<Vec<String>> {
     let s3 = S3::new(config)?;
     if !restore.overwrite {
-        s3.list(s3.prefix(), |page| {
-            if page.is_empty() {
-                return Ok(());
-            }
-            bail!(
-                "the bucket {} already has objects there, and nothing was changed. Use --overwrite \
-                 to replace the ones that are in the backup",
-                s3.name()
-            )
-        })?;
+        for prefix in Selection::new(config)?.prefixes {
+            s3.list(&prefix, |page| {
+                if page.is_empty() {
+                    return Ok(());
+                }
+                bail!(
+                    "the bucket {} already has objects there, and nothing was changed. Use \
+                     --overwrite to replace the ones that are in the backup",
+                    s3.name()
+                )
+            })?;
+        }
     }
     let mut archive = Archive::new(input);
     let mut waiting: Vec<(String, Vec<Header>, Vec<u8>)> = Vec::new();
@@ -213,7 +264,9 @@ pub fn test(config: &Config) -> Result<String> {
     let s3 = S3::new(config)?;
     let mut answer = String::new();
     // One page is enough to see that it works, so it stops there.
-    let result = s3.list(s3.prefix(), |page| {
+    let selection = Selection::new(config)?;
+    let first = selection.prefixes.first().map_or("", String::as_str);
+    let result = s3.list(first, |page| {
         answer = match page.len() {
             1000.. => "1000 or more objects".into(),
             n => format!("{n} objects"),
@@ -230,6 +283,32 @@ pub fn test(config: &Config) -> Result<String> {
 mod tests {
     #![expect(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn selections() {
+        let config: Config = serde_yaml_ng::from_str(
+            "{bucket: b, prefixes: [a/, a/b/, c/], exclude: ['*.tmp', 'c/cache/**'], newer_than: 7d}",
+        )
+        .unwrap();
+        config.check().unwrap();
+        let selection = Selection::new(&config).unwrap();
+        assert_eq!(selection.prefixes, ["a/", "c/"]);
+        let object = |key: &str, days: Option<i64>| Object {
+            key: key.into(),
+            size: 1,
+            modified: days.map(|d| Utc::now() - TimeDelta::days(d)),
+        };
+        assert!(selection.wanted(&object("a/x.jpg", Some(1))));
+        assert!(selection.wanted(&object("a/x.jpg", None)));
+        assert!(!selection.wanted(&object("a/x.jpg", Some(8))));
+        assert!(!selection.wanted(&object("a/deep/x.tmp", Some(1))));
+        assert!(!selection.wanted(&object("x.tmp", Some(1))));
+        assert!(!selection.wanted(&object("c/cache/1/2", Some(1))));
+        assert!(selection.wanted(&object("a/cache/1", Some(1))));
+        let both: Config =
+            serde_yaml_ng::from_str("{bucket: b, prefix: x/, prefixes: [y/]}").unwrap();
+        assert!(both.check().is_err());
+    }
 
     #[test]
     fn every_key_survives() {

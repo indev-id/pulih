@@ -50,6 +50,14 @@ pub struct Config {
     pub object_lock_days: Option<u32>,
     /// Only for storage, such as `STANDARD_IA`.
     pub storage_class: Option<String>,
+    /// Only for a source: several prefixes instead of `prefix`.
+    #[serde(default)]
+    pub prefixes: Vec<String>,
+    /// Only for a source: patterns of keys to leave out, such as `*.tmp` or `cache/**`.
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    /// Only for a source: only objects changed in this time, such as `30d`.
+    pub newer_than: Option<String>,
 }
 
 impl Config {
@@ -60,9 +68,16 @@ impl Config {
         if let Some(endpoint) = &self.endpoint {
             http::check_url(endpoint).context("endpoint")?;
         }
-        if self.prefix.starts_with('/') {
-            bail!("prefix must not start with /");
+        if self.prefix.starts_with('/') || self.prefixes.iter().any(|p| p.starts_with('/')) {
+            bail!("a prefix must not start with /");
         }
+        if !self.prefix.is_empty() && !self.prefixes.is_empty() {
+            bail!("use either prefix or prefixes");
+        }
+        if let Some(time) = &self.newer_than {
+            crate::text::duration(time).context("newer_than")?;
+        }
+        crate::source::exclusions(&self.exclude)?;
         self.bucket().map(drop)
     }
 
@@ -98,6 +113,8 @@ impl Config {
 pub struct Object {
     pub key: String,
     pub size: u64,
+    /// `None` when the server didn't say.
+    pub modified: Option<DateTime<Utc>>,
 }
 
 pub struct S3 {
@@ -190,6 +207,10 @@ impl S3 {
                 .map(|o| Object {
                     key: o.key,
                     size: o.size.unwrap_or(0),
+                    modified: o
+                        .last_modified
+                        .and_then(|t| DateTime::parse_from_rfc3339(&t).ok())
+                        .map(|t| t.with_timezone(&Utc)),
                 })
                 .collect();
             page(objects)
