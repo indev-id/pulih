@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A bucket can be backed up in part: `prefixes` for some folders, `exclude` for patterns to leave
+  out, and `newer_than` for only recent objects
 - Backups of Typesense: collections with their documents, aliases, synonyms, curations, stopwords and
   presets. Typesense 30 and older versions
 - Backups of Algolia: indices with their records, settings, synonyms and rules, and their replicas. A

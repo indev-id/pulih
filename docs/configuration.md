@@ -121,6 +121,40 @@ backups:
   Records count as operations in your plan, both when they are read and when they are restored.
 - All that are reached over `https://` take a `ca_file`, if their certificate isn't a public one.
 
+### Part of a bucket
+
+A big bucket takes long to copy every night. Choose what matters:
+
+```yaml
+storage:
+  disk: {type: local, path: backups}
+
+backups:
+  invoices:
+    source:
+      type: s3
+      bucket: shop-files
+      prefixes: [invoices/, contracts/]    # only these folders
+      exclude: ["*.tmp", "cache/**"]       # and not these
+  photos-recent:
+    schedule: "0 2 * * *"                  # every night, small
+    source: {type: s3, bucket: photos, newer_than: 7d}
+  photos-all:
+    schedule: "0 3 1 * *"                  # once a month, everything
+    source: {type: s3, bucket: photos}
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `prefixes` | Only keys that start with one of these. Instead of `prefix`. Pulih lists only these parts, so the rest of the bucket costs nothing |
+| `exclude` | Keys to leave out. `*.tmp` means at any depth, a pattern with a slash means from the start of the key |
+| `newer_than` | Only objects changed in this time, such as `7d`, `12w` or `52w` |
+
+With `newer_than`, older objects are in no backup, and `pulih check` reminds you of that. That is
+fine when you chose it, for example because the whole bucket is too big to keep twice. If you want
+everything safe, add a complete backup less often, like `photos-all` above. Each backup can be
+restored on its own, and a restore leaves objects that aren't in it alone.
+
 ### Any command
 
 For everything else, such as LDAP, files on another server, or a hosted service. `restore` gets the

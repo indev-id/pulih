@@ -194,6 +194,12 @@ fn warnings(config: &Config, path: &Path) -> Vec<String> {
             }
         }
         if let Source::S3(source) = &backup.source {
+            if let Some(time) = &source.newer_than {
+                all.push(format!(
+                    "{name} saves only objects changed in the last {time}. Older ones are in no \
+                     backup of it"
+                ));
+            }
             for place in places {
                 if let Destination::S3(target) = &config.storage[place]
                     && crate::storage::s3::overlaps(source, target)
