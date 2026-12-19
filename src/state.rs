@@ -272,7 +272,13 @@ mod tests {
         assert!(state.lock("a").unwrap().is_none());
         assert!(state.lock("b").unwrap().is_some());
         drop(lock);
-        assert!(state.lock("a").unwrap().is_some());
+        // Another test may start a program at this moment. Until it runs, that copy of this
+        // process holds the lock too.
+        let free = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            state.lock("a").unwrap().is_some()
+        });
+        assert!(free);
 
         let killed = state.start("a").unwrap();
         state.progress(killed, "reading", 5);
