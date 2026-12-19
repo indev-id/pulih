@@ -114,7 +114,8 @@ impl Notice {
         let settings = config.backups.get(backup);
         Self {
             event,
-            title,
+            // So that nobody wonders where it comes from.
+            title: format!("Pulih: {title}"),
             backup: backup.into(),
             group: settings.and_then(|b| b.group.clone()),
             tags: settings.map(|b| b.tags.clone()).unwrap_or_default(),
@@ -165,7 +166,7 @@ impl Notice {
     }
 
     pub fn test(config: &Config) -> Self {
-        let title = "Pulih test message. This channel works".to_string();
+        let title = "Test message. This channel works".to_string();
         Self::new(config, "test", Event::Success, title)
     }
 
@@ -449,7 +450,7 @@ notifications:
     fn messages_are_escaped() {
         let notice = Notice::of_run(&config(), &run("shop", Status::Failed));
         let text = slack(&notice)["blocks"][0]["text"]["text"].to_string();
-        assert!(text.contains("*Backup of shop failed*"), "{text}");
+        assert!(text.contains("*Pulih: Backup of shop failed*"), "{text}");
         assert!(text.contains("Shop &lt;b&gt;") && text.contains("no &lt;space&gt;"));
         assert!(!text.contains("Size"));
         assert_eq!(discord(&notice)["allowed_mentions"]["parse"], json!([]));

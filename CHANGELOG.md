@@ -5,6 +5,7 @@
 - Backups of Typesense and Algolia
 - A bucket can be backed up in part: `prefixes` for some folders, `exclude` for patterns to leave
   out, and `newer_than` for only recent objects
+- Every notification starts with "Pulih:", so it's clear where it comes from
 
 More about the new sources:
 
