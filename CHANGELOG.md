@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Backups of Typesense: collections with their documents, aliases, synonyms, curations, stopwords and
+  presets. Typesense 30 and older versions
+- Backups of Algolia: indices with their records, settings, synonyms and rules, and their replicas. A
+  restore replaces each index in one step, so searches keep working
+
 ## 0.1.0
 
 The first release:

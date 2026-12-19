@@ -12,6 +12,16 @@ backups:
     source: { type: elasticsearch, url: "http://elastic:secret@elasticsearch:9200" }
   open:
     source: { type: opensearch, url: "http://opensearch:9200", indices: ["ord*"] }
+  typesense:
+    source: { type: typesense, url: "http://typesense:8108", api_key: ts-secret }
+  typesense-books:
+    source: { type: typesense, url: "http://typesense:8108", api_key: ts-secret, collections: ["boo*"] }
+  typesense29:
+    source: { type: typesense, url: "http://typesense29:8108", api_key: ts-secret }
+  algolia:
+    source: { type: algolia, app_id: LAB123, api_key: secret-key, url: "http://algolia:8000" }
+  algolia-shop:
+    source: { type: algolia, app_id: LAB123, api_key: secret-key, url: "http://algolia:8000", indices: [shop] }
   etcd:
     source:
       type: etcd

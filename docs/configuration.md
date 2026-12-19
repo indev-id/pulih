@@ -42,6 +42,10 @@ backups:
     source: {type: clickhouse, url: "https://me:secret@clickhouse:8443/stats"}
   search:
     source: {type: elasticsearch, url: "https://me:secret@search:9200", indices: ["shop-*"]}
+  typesense:
+    source: {type: typesense, url: "http://typesense:8108", api_key: "${TYPESENSE_API_KEY}"}
+  algolia:
+    source: {type: algolia, app_id: ABC123XYZ, api_key: "${ALGOLIA_API_KEY}", indices: ["shop*"]}
   kubernetes:
     source:
       type: etcd
@@ -70,6 +74,8 @@ backups:
 | `sqlite` | | One file, also while it is in use | Nothing |
 | `clickhouse` | | One database, or all when the URL names none: tables, views and dictionaries | Nothing. The HTTP port, not the native one |
 | `elasticsearch` | `opensearch` | Indices with settings, mappings, aliases and documents. All, or those in `indices` | Nothing. A login, or `api_key` |
+| `typesense` | | Collections with schema and documents, and their aliases, synonyms, curations, stopwords and presets. All, or those in `collections` | Nothing. An `api_key` |
+| `algolia` | | Indices with records, settings, synonyms and rules. Replicas of the chosen ones too. All, or those in `indices` | Nothing. An `api_key`, see below |
 | `etcd` | | Everything, such as the state of Kubernetes | Nothing |
 | `consul` | | Everything: keys, services, rules | Nothing. A `token` with management rights |
 | `vault` | `openbao` | Everything, still sealed. Only with the raft storage | Nothing. A `token` that may read `sys/storage/raft/snapshot` |
@@ -106,6 +112,13 @@ backups:
 - ClickHouse and Elasticsearch are read table after table, and index after index. What changes
   meanwhile may be in one and not in the other. For many terabytes, use their own backups to S3.
 - Elasticsearch: data streams, templates and users aren't saved. You get a warning about data streams.
+- Search indices are often built from your database. A backup still helps when building them again
+  takes hours, or when they hold what the database doesn't, such as synonyms and rules.
+- Typesense: API keys and analytics rules aren't saved, because Typesense doesn't show keys again.
+  With `collections`, only the synonym and curation sets that those collections use are saved.
+- Algolia: for backups, a key with only `listIndexes`, `browse` and `settings` is enough. A restore
+  needs the admin key. Give it only then, for example `ALGOLIA_API_KEY=… pulih restore algolia`.
+  Records count as operations in your plan, both when they are read and when they are restored.
 - All that are reached over `https://` take a `ca_file`, if their certificate isn't a public one.
 
 ### Any command

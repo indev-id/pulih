@@ -61,7 +61,7 @@ flowchart LR
 | | |
 | --- | --- |
 | **SQL** | PostgreSQL, MySQL, MariaDB, SQLite, ClickHouse |
-| **Documents and search** | MongoDB, Elasticsearch, OpenSearch |
+| **Documents and search** | MongoDB, Elasticsearch, OpenSearch, Typesense, Algolia |
 | **Cache and queues** | Redis, Valkey, RabbitMQ (its settings, not the messages) |
 | **Infrastructure** | etcd, Consul, Vault, OpenBao |
 | **Files** | Folders, S3 buckets, and even [a whole server](docs/server.md) |
