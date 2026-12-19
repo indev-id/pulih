@@ -1,13 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
+- Backups of Typesense and Algolia
 - A bucket can be backed up in part: `prefixes` for some folders, `exclude` for patterns to leave
   out, and `newer_than` for only recent objects
-- Backups of Typesense: collections with their documents, aliases, synonyms, curations, stopwords and
+
+More about the new sources:
+
+- Typesense: collections with their documents, aliases, synonyms, curations, stopwords and
   presets. Typesense 30 and older versions
-- Backups of Algolia: indices with their records, settings, synonyms and rules, and their replicas. A
-  restore replaces each index in one step, so searches keep working
+- Algolia: indices with their records, settings, synonyms and rules, and their replicas. A
+  restore replaces each index in one step, so searches keep working. It is tested against a stand-in
+  of Algolia's API, not yet against a real account
 
 ## 0.1.0
 
