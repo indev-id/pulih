@@ -56,9 +56,15 @@ pub struct Hook {
 }
 
 impl Hook {
-    /// What starts a Slack message of a failure, so that people are called.
+    /// What starts a Slack message of a failure, or of a report with one, so that people are
+    /// called.
     fn mention(&self, notice: &Notice) -> String {
-        if notice.event != Event::Failure {
+        let failed = match notice.event {
+            Event::Failure => true,
+            Event::Report => notice.report.iter().any(|s| s.failed > 0),
+            Event::Success => false,
+        };
+        if !failed {
             return String::new();
         }
         match self.mention.as_deref().unwrap_or("channel") {
@@ -490,7 +496,8 @@ fn table_rows(notice: &Notice) -> Vec<[String; 7]> {
 }
 
 /// A report as a table. Slack takes 100 rows, and 10,000 characters in all cells.
-fn slack_table(notice: &Notice) -> Value {
+/// `mention` is already in Slack's form, such as `<!channel> `.
+fn slack_table(notice: &Notice, mention: &str) -> Value {
     // Slack refuses an empty cell; table_rows has none.
     let cell = |text: &str| json!({"type": "raw_text", "text": text});
     let mut rows = vec![COLUMNS.map(cell).to_vec()];
@@ -510,7 +517,7 @@ fn slack_table(notice: &Notice) -> Value {
         .join("\n");
     let mut blocks = vec![
         json!({"type": "section", "text": {"type": "mrkdwn",
-            "text": format!("{} *{}*\n{head}", notice.icon(), escape_slack(&notice.title))}}),
+            "text": format!("{mention}{} *{}*\n{head}", notice.icon(), escape_slack(&notice.title))}}),
         json!({"type": "table", "rows": rows, "column_settings": [
             {}, {"is_wrapped": true}, {"is_wrapped": true}, {"is_wrapped": true},
             {"align": "right"}, {}, {"is_wrapped": true},
@@ -522,7 +529,7 @@ fn slack_table(notice: &Notice) -> Value {
         ]}));
     }
     json!({
-        "text": format!("{} {}", notice.icon(), escape_slack(&notice.title)),
+        "text": format!("{mention}{} {}", notice.icon(), escape_slack(&notice.title)),
         "blocks": blocks,
         "unfurl_links": false,
     })
@@ -691,8 +698,9 @@ impl Channel {
         match self {
             // Should a workspace not take tables, the report still arrives, as a list.
             Self::Slack(c) if notice.event == Event::Report => {
-                http::post(&c.webhook_url, &[], &slack_table(notice))
-                    .or_else(|_| http::post(&c.webhook_url, &[], &slack(notice, "")))
+                let mention = c.mention(notice);
+                http::post(&c.webhook_url, &[], &slack_table(notice, &mention))
+                    .or_else(|_| http::post(&c.webhook_url, &[], &slack(notice, &mention)))
             }
             Self::Slack(c) => http::post(&c.webhook_url, &[], &slack(notice, &c.mention(notice))),
             Self::Discord(c) => http::post(&c.webhook_url, &[], &discord(notice)),
@@ -885,7 +893,7 @@ notifications:
             })
             .collect();
         notice.retitle();
-        let message = slack_table(&notice);
+        let message = slack_table(&notice, "");
         let rows = message["blocks"][1]["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 100);
         // Slack refuses an empty cell.
@@ -973,6 +981,26 @@ notifications:
         assert_eq!(hook("mention: U012AB").mention(&failed), "<@U012AB> ");
         assert_eq!(hook("mention: S0OPS").mention(&failed), "<!subteam^S0OPS> ");
         assert!(hook("mention: '@dina'").check_mention().is_err());
+        // A report calls people only when a backup in it failed.
+        let mut report = Notice::new(&c, "", Event::Report, String::new());
+        report.report = vec![Summary {
+            backup: "shop".into(),
+            group: None,
+            made: 1,
+            tries: 1,
+            failed: 0,
+            size: 1,
+            last_problem: None,
+            last_backup: None,
+            stored_in: Vec::new(),
+            last_backup_local: String::new(),
+        }];
+        assert_eq!(hook("").mention(&report), "");
+        report.report[0].failed = 1;
+        assert_eq!(hook("").mention(&report), "<!channel> ");
+        let table = slack_table(&report, &hook("").mention(&report));
+        assert!(table["text"].as_str().unwrap().starts_with("<!channel> "));
+
         let message = slack(&failed, &hook("").mention(&failed));
         assert!(
             message["text"]

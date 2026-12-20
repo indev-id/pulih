@@ -323,7 +323,8 @@ A backup can have a `note`, shown in its messages, such as who owns it or where 
 is plain text, so `@name` doesn't call anybody.
 
 In Slack, a failure calls the whole channel with `@channel`, so it isn't missed among quiet
-messages. Successes and reports call nobody. `mention` changes who is called:
+messages. So does a daily report with a failure in it. Successes and reports where all went well
+call nobody. `mention` changes who is called:
 
 | `mention` | Who is called |
 | --- | --- |
