@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - A `${NAME}` that is not in the environment is read from the systemd credentials of the service.
   With `systemd-creds`, the passwords can be locked to the machine
 - `pulih check` warns when every user on the server can read `.env` or `pulih.env`
 - The security docs explain how to keep the passwords of Pulih safe
+- The Docker image no longer fails to build now and then, when Intel and ARM are built together
 
 ## 0.3.0
 
