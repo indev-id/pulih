@@ -13,9 +13,12 @@ Don't write passwords into the file. Any value can contain:
 
 | Write | To get |
 | --- | --- |
-| `${NAME}` | An environment variable. Pulih doesn't start when it is missing |
+| `${NAME}` | An environment variable, or else a [systemd credential](security.md#credentials) of that name. Pulih doesn't start when it is missing |
 | `${NAME:-default}` | The same, with a default |
 | `${file:/run/secrets/db}` | The content of a file, such as a Docker or Kubernetes secret |
+
+Give Pulih a database user that can only read. [Keeping passwords safe](security.md#credentials)
+explains this and more.
 
 In a URL, special characters in a password must be encoded: `@` is `%40`, `:` is `%3A`, `/` is `%2F`.
 

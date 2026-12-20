@@ -168,6 +168,18 @@ fn warnings(config: &Config, path: &Path) -> Vec<String> {
     if open(path, 0o002) {
         all.push(format!("every user here can change {}", path.display()));
     }
+    // The files that docker compose and the systemd service read secrets from.
+    let folder = path.parent().unwrap_or(Path::new(""));
+    for name in [".env", "pulih.env"] {
+        let secrets = folder.join(name);
+        if open(&secrets, 0o004) {
+            all.push(format!(
+                "every user here can read the secrets in {}; run chmod 600 {}",
+                secrets.display(),
+                secrets.display()
+            ));
+        }
+    }
     all.extend(space(config));
     let mut only_here = Vec::new();
     for (name, backup) in &config.backups {
@@ -221,4 +233,31 @@ fn warnings(config: &Config, path: &Path) -> Vec<String> {
         all.push("there are no notifications, so nobody hears about a failure".into());
     }
     all
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used)]
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn secrets_others_can_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pulih.yaml");
+        let text = "storage: {disk: {type: local, path: b}}\nbackups: {}\n";
+        fs::write(&path, text).unwrap();
+        let config = Config::parse(text, dir.path()).unwrap();
+        let env = dir.path().join(".env");
+        fs::write(&env, "PW=x").unwrap();
+        fs::set_permissions(&env, fs::Permissions::from_mode(0o644)).unwrap();
+        let all = warnings(&config, &path).join("\n");
+        assert!(
+            all.contains("can read the secrets in") && all.contains(".env"),
+            "{all}"
+        );
+        fs::set_permissions(&env, fs::Permissions::from_mode(0o600)).unwrap();
+        let all = warnings(&config, &path).join("\n");
+        assert!(!all.contains("secrets"), "{all}");
+    }
 }

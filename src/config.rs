@@ -215,7 +215,14 @@ impl Config {
 
     /// Relative paths in the file start at `folder`.
     pub fn parse(text: &str, folder: &Path) -> Result<Self> {
-        Self::parse_with(text, folder, &|name| std::env::var(name).ok())
+        let credentials = std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from);
+        Self::parse_with(text, folder, &|name| {
+            secret(
+                name,
+                &|name| std::env::var(name).ok(),
+                credentials.as_deref(),
+            )
+        })
     }
 
     pub fn parse_with(
@@ -230,7 +237,7 @@ impl Config {
             missing.sort();
             missing.dedup();
             bail!(
-                "these environment variables are not set: {}",
+                "these environment variables are not set, and are no systemd credentials: {}",
                 missing.join(", ")
             );
         }
@@ -429,6 +436,27 @@ pub fn hostname() -> String {
         .into_owned()
 }
 
+/// A `${NAME}`: from the environment, or else from the credentials that systemd gives the service
+/// (`LoadCredentialEncrypted=`). Those can be locked to the machine, so a copy of the file is
+/// useless elsewhere.
+fn secret(
+    name: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+    credentials: Option<&Path>,
+) -> Option<String> {
+    if let Some(value) = env(name).filter(|v| !v.is_empty()) {
+        return Some(value);
+    }
+    // A name never leads out of the folder.
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let file = credentials?.join(name);
+    if !plain {
+        return None;
+    }
+    let content = std::fs::read_to_string(file).ok()?;
+    Some(content.trim_end_matches(['\r', '\n']).to_string())
+}
+
 /// Replaces `${NAME}`, `${NAME:-default}` and `${file:/path}` in all texts. This happens after
 /// parsing, so a value can never change the structure of the file.
 fn expand(
@@ -551,7 +579,22 @@ backups:
         let c = parse("server: x ${PW} ${NO:-y}").unwrap();
         assert_eq!(c.server, "x a: {b}\" y");
         let text = error("server: ${NO} ${ALSO}");
-        assert!(text.contains("not set: ALSO, NO"), "{text}");
+        assert!(text.contains("credentials: ALSO, NO"), "{text}");
+    }
+
+    #[test]
+    fn systemd_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("DB_URL"), "postgres://x\n").unwrap();
+        std::fs::write(dir.path().join("OTHER"), "no").unwrap();
+        let env = |name: &str| (name == "OTHER").then(|| "from env".to_string());
+        let get = |name| secret(name, &env, Some(dir.path()));
+        assert_eq!(get("DB_URL").as_deref(), Some("postgres://x"));
+        // The environment comes first.
+        assert_eq!(get("OTHER").as_deref(), Some("from env"));
+        assert_eq!(get("NONE"), None);
+        assert_eq!(get("../DB_URL"), None);
+        assert_eq!(secret("DB_URL", &env, None), None);
     }
 
     #[test]
