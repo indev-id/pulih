@@ -17,6 +17,8 @@ use std::time::Duration;
 pub const SYSTEM_CONFIG: &str = "/etc/pulih/pulih.yaml";
 /// Every night at two.
 const DEFAULT_SCHEDULE: &str = "0 2 * * *";
+/// Every evening at six, after a working day.
+const DEFAULT_REPORT: &str = "0 18 * * *";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -40,6 +42,8 @@ pub struct Config {
     pub verify_schedule: Option<String>,
     /// Requested every minute while `pulih watch` works, so an uptime service sees when it stops.
     pub ping_url: Option<String>,
+    /// When the daily report goes to the channels that have `report` in `on`.
+    pub report_schedule: String,
 }
 
 impl Default for Config {
@@ -58,6 +62,7 @@ impl Default for Config {
             parallel: 1,
             verify_schedule: None,
             ping_url: None,
+            report_schedule: DEFAULT_REPORT.into(),
         }
     }
 }
@@ -160,6 +165,8 @@ pub struct Backup {
     pub before: Option<Vec<String>>,
     /// Runs afterwards, also when the backup failed.
     pub after: Option<Vec<String>>,
+    /// Shown in its notifications, such as who to ask or where the runbook is.
+    pub note: Option<String>,
 }
 
 /// A cron expression with its time zone.
@@ -261,6 +268,7 @@ impl Config {
         if let Some(url) = &self.ping_url {
             crate::http::check_url(url).context("ping_url")?;
         }
+        Schedule::parse(&self.report_schedule, self.zone()?).context("report_schedule")?;
         for (name, destination) in &self.storage {
             check_name(name)
                 .and_then(|()| destination.check())
@@ -354,6 +362,10 @@ impl Config {
             "manual" => Ok(None),
             text => Schedule::parse(text, self.zone()?).map(Some),
         }
+    }
+
+    pub fn report_schedule(&self) -> Result<Schedule> {
+        Schedule::parse(&self.report_schedule, self.zone()?)
     }
 
     pub fn verify_schedule(&self) -> Result<Option<Schedule>> {

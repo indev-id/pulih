@@ -305,17 +305,55 @@ backups:
 
 ## Notifications
 
-By default, a channel hears about every backup, good or bad. `on: [failure]` is quieter. Test all of
-them with `pulih test-notify`.
+Every message starts with "Pulih:". `on` says what a channel hears about:
+
+| `on` | When | Default |
+| --- | --- | --- |
+| `success` | After each backup that worked | On |
+| `failure` | When a backup fails, isn't stored everywhere, or a check finds it broken | On |
+| `report` | Once a day, how every backup went in the last 24 hours | Off |
+
+Many backups a day can make a busy channel. `on: [failure, report]` is quieter: one report a day,
+and a message at once only when something is wrong. The report comes at 18:00 in your `timezone`;
+`report_schedule` changes that. `pulih report` shows it now, and `pulih report --send` sends it.
+In Slack and email, the report is a table: status, backup, server, where the last backup is
+stored, how many of the tries in 24 hours made one, when the last one was, and why one failed.
+
+A backup can have a `note`, shown in its messages, such as who owns it or where its runbook is. It
+is plain text, so `@name` doesn't call anybody.
+
+In Slack, a failure calls the whole channel with `@channel`, so it isn't missed among quiet
+messages. So does a daily report with a failure in it. Successes and reports where all went well
+call nobody. `mention` changes who is called:
+
+| `mention` | Who is called |
+| --- | --- |
+| `channel` | Everyone in the channel. The default |
+| `here` | Only those online now |
+| `U012ABCDEF` | One person, by their Slack member ID |
+| `S012ABCDEF` | A user group, such as an on-call group |
+| `none` | Nobody |
+
+A member ID is in the person's Slack profile, under ⋮ → Copy member ID.
+
+Test every channel with `pulih test-notify`.
 
 ```yaml
 storage:
   disk: {type: local, path: backups}
 
+backups:
+  shop:
+    source: {type: postgres, url: "${SHOP_DATABASE_URL}"}
+    note: "Owner: Dina. Runbook: https://wiki.example.com/shop-restore"
+
+report_schedule: "0 8 * * *"   # each morning instead
+
 notifications:
   - type: slack
     webhook_url: ${SLACK_WEBHOOK_URL}
-    on: [failure]
+    on: [failure, report]
+    mention: here       # instead of @channel
   - type: discord
     webhook_url: ${DISCORD_WEBHOOK_URL}
   - type: telegram
@@ -334,8 +372,11 @@ notifications:
 ping_url: https://hc-ping.com/your-id
 ```
 
-A webhook gets JSON with `event` (`success` or `failure`), `title`, `server`, `backup`, `group`,
-`tags`, `error`, `warnings` and `run`.
+A webhook gets JSON with `event` (`success`, `failure` or `report`), `title`, `server`, `backup`,
+`group`, `tags`, `error`, `warnings`, `note` and `run`. A report has `report` instead: for each
+backup `backup`, `group`, `made`, `tries`, `failed`, `size`, `last_problem`, `last_backup` and
+`stored_in`. A channel with `groups` sees
+only those backups in it.
 
 **If Pulih itself stops, it can't tell you.** Set `ping_url` to an uptime service such as
 healthchecks.io. It is requested every minute while `pulih watch` works.
@@ -383,6 +424,7 @@ defaults:
 | `work_dir` | A backup waits here, encrypted, until it is uploaded. Needs space for the largest one | Inside `data_dir` |
 | `parallel` | Backups at the same time | 1 |
 | `verify_schedule` | When to download the newest backups and check them | Never |
+| `report_schedule` | When the daily report goes to channels with `report` in `on` | `0 18 * * *` |
 | `timeout` | A backup that takes longer is stopped | `6h` |
 | `retries` | How often a failed backup or upload is tried again | 2 |
 | `compression` | 1 is fast, 19 is small | 3 |
