@@ -35,7 +35,7 @@ docker compose exec pulih pulih check
 
 | | |
 | --- | --- |
-| Tags | `0.2.0` (exact), `0.2` (with fixes), `latest` |
+| Tags | `0.3.0` (exact), `0.3` (with fixes), `latest` |
 | Platforms | `linux/amd64`, `linux/arm64` |
 | Contains | Pulih, and the programs of PostgreSQL, MySQL, MariaDB and MongoDB |
 | Security | Runs as user 1000, works read-only and without capabilities. No open port, except during `pulih link --serve` |
