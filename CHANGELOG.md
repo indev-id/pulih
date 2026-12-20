@@ -1,12 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - A daily report of every backup, for channels with `report` in `on`. It is off by default, and
-  `on: [failure, report]` makes a quiet channel. In Slack and email it is a table. `pulih report` shows it
+  `on: [failure, report]` makes a quiet channel. In Slack and email it is a table. `pulih report`
+  shows it
 - `note` on a backup, shown in its notifications
-- In Slack, a failed backup, and a daily report with one, calls `@channel`. `mention` picks `here`, a person, a user group, or
-  `none`
+- In Slack, a failed backup, and a daily report with one, calls `@channel`. This is new, so a
+  channel that should stay quiet needs `mention: none`. `mention` can also pick `here`, a person or
+  a user group
+- Slack messages list their details, with names as code and a problem in a code block
 
 ## 0.2.0
 
