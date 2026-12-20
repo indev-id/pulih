@@ -7,7 +7,7 @@ use crate::storage::s3::retry;
 use crate::text;
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, TimeDelta, Utc};
-use lettre::message::Mailbox;
+use lettre::message::{Mailbox, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message as Mail, SmtpTransport, Transport};
 use serde::{Deserialize, Serialize};
@@ -127,11 +127,21 @@ pub struct Summary {
     pub group: Option<String>,
     /// Backups that were stored.
     pub made: usize,
+    /// Runs, stored or not.
+    pub tries: usize,
     pub failed: usize,
     /// Of the backups that were stored.
     pub size: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_problem: Option<String>,
+    /// The last backup that was stored, also before this time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_backup: Option<DateTime<Utc>>,
+    /// Where the last backup was stored.
+    pub stored_in: Vec<String>,
+    /// `last_backup` in the time zone of the configuration.
+    #[serde(skip)]
+    pub last_backup_local: String,
 }
 
 impl Summary {
@@ -235,6 +245,7 @@ impl Notice {
     /// How every backup went since `since`. Backups that run only by hand are left out when they
     /// didn't run.
     pub fn of_day(config: &Config, state: &State, since: DateTime<Utc>) -> Result<Self> {
+        let zone = config.zone()?;
         let mut report = Vec::new();
         for (name, backup) in &config.backups {
             let runs = state.runs_since(name, since)?;
@@ -243,13 +254,21 @@ impl Notice {
             }
             let stored: Vec<&Run> = runs.iter().filter(|r| r.id.is_some()).collect();
             let failed = runs.iter().filter(|r| r.status != Status::Ok).count();
+            let last = state.last_good(name)?;
+            let at = last.as_ref().map(|r| r.finished_at.unwrap_or(r.started_at));
             report.push(Summary {
                 backup: name.clone(),
                 group: backup.group.clone(),
                 made: stored.len(),
+                tries: runs.len(),
                 failed,
                 size: stored.iter().map(|r| r.size).sum(),
                 last_problem: runs.iter().find_map(|r| r.error.clone()),
+                last_backup: at,
+                stored_in: last.map(|r| r.stored_in).unwrap_or_default(),
+                last_backup_local: at
+                    .map(|at| at.with_timezone(&zone).format("%-d %b %H:%M").to_string())
+                    .unwrap_or_default(),
             });
         }
         let hours = (Utc::now() - since).num_hours().max(1);
@@ -394,42 +413,52 @@ fn fit(lines: Vec<String>, limit: usize) -> String {
     out
 }
 
+const COLUMNS: [&str; 7] = [
+    "Status",
+    "Backup",
+    "Server",
+    "Stored in",
+    "Made (24h)",
+    "Last backup",
+    "Failed reason",
+];
+
+/// The rows of a report as a table, without the head. An empty cell is "-".
+fn table_rows(notice: &Notice) -> Vec<[String; 7]> {
+    let or_dash = |text: String| if text.is_empty() { "-".into() } else { text };
+    notice
+        .report
+        .iter()
+        .map(|summary| {
+            let problem = match summary.tries {
+                0 => "did not run".into(),
+                _ => {
+                    let problem = summary.last_problem.as_deref().unwrap_or_default();
+                    problem.chars().take(120).collect()
+                }
+            };
+            [
+                summary.icon().to_string(),
+                summary.backup.clone(),
+                notice.server.clone(),
+                summary.stored_in.join(", "),
+                format!("{} of {}", summary.made, summary.tries),
+                summary.last_backup_local.clone(),
+                problem,
+            ]
+            .map(or_dash)
+        })
+        .collect()
+}
+
 /// A report as a table. Slack takes 100 rows, and 10,000 characters in all cells.
 fn slack_table(notice: &Notice) -> Value {
-    // Slack refuses an empty cell.
-    let cell =
-        |text: &str| json!({"type": "raw_text", "text": if text.is_empty() { "-" } else { text }});
-    let mut rows = vec![
-        ["Status", "Backup", "Made", "Size", "Failed", "Last problem"]
-            .map(cell)
-            .to_vec(),
-    ];
+    // Slack refuses an empty cell; table_rows has none.
+    let cell = |text: &str| json!({"type": "raw_text", "text": text});
+    let mut rows = vec![COLUMNS.map(cell).to_vec()];
     let mut used = 0;
     let mut left_out = 0;
-    for summary in &notice.report {
-        let problem: String = summary
-            .last_problem
-            .as_deref()
-            .unwrap_or_default()
-            .chars()
-            .take(120)
-            .collect();
-        let row = [
-            summary.icon().to_string(),
-            summary.backup.clone(),
-            summary.made.to_string(),
-            if summary.made > 0 {
-                text::size(summary.size)
-            } else {
-                "-".into()
-            },
-            summary.failed.to_string(),
-            if summary.made == 0 && summary.failed == 0 {
-                "did not run".into()
-            } else {
-                problem
-            },
-        ];
+    for row in table_rows(notice) {
         let size: usize = row.iter().map(|c| c.chars().count()).sum();
         if rows.len() >= 100 || used + size > 9000 {
             left_out += 1;
@@ -445,8 +474,8 @@ fn slack_table(notice: &Notice) -> Value {
         json!({"type": "section", "text": {"type": "mrkdwn",
             "text": format!("{} *{}*\n{head}", notice.icon(), escape_slack(&notice.title))}}),
         json!({"type": "table", "rows": rows, "column_settings": [
-            {}, {"is_wrapped": true}, {"align": "right"}, {"align": "right"}, {"align": "right"},
-            {"is_wrapped": true},
+            {}, {"is_wrapped": true}, {"is_wrapped": true}, {"is_wrapped": true},
+            {"align": "right"}, {}, {"is_wrapped": true},
         ]}),
     ];
     if left_out > 0 {
@@ -459,6 +488,51 @@ fn slack_table(notice: &Notice) -> Value {
         "blocks": blocks,
         "unfurl_links": false,
     })
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The same as the text, with the backups of a report in a table. Mail programs drop styles in
+/// `<head>`, so they are on each element.
+fn email_html(notice: &Notice) -> String {
+    let cell = "padding:6px 10px;border:1px solid #ddd;text-align:left;vertical-align:top";
+    let mut html = format!(
+        "<div style=\"font-family:sans-serif;font-size:14px\"><p style=\"font-size:16px\"><b>{} {}</b></p>",
+        notice.icon(),
+        escape_html(&notice.title)
+    );
+    let facts = notice.facts_lines(
+        &|n: &str| format!("<b>{}</b>", escape_html(n)),
+        &escape_html,
+    );
+    html.push_str(&format!("<p>{}</p>", facts.join("<br>")));
+    if !notice.report.is_empty() {
+        html.push_str("<table style=\"border-collapse:collapse\"><tr>");
+        for name in COLUMNS {
+            html.push_str(&format!(
+                "<th style=\"{cell};background:#f4f4f4\">{name}</th>"
+            ));
+        }
+        html.push_str("</tr>");
+        for row in table_rows(notice) {
+            html.push_str("<tr>");
+            for value in row {
+                html.push_str(&format!(
+                    "<td style=\"{cell}\">{}</td>",
+                    escape_html(&value)
+                ));
+            }
+            html.push_str("</tr>");
+        }
+        html.push_str("</table>");
+    }
+    html.push_str("</div>");
+    html
 }
 
 fn slack(notice: &Notice) -> Value {
@@ -530,7 +604,7 @@ impl Channel {
                 if c.to.is_empty() {
                     bail!("`to` is empty");
                 }
-                c.message("test", String::new()).map(drop)
+                c.message("test", String::new(), None).map(drop)
             }
         }
     }
@@ -598,14 +672,15 @@ impl Channel {
             }
             Self::Email(c) => {
                 let title = format!("{} {}", notice.icon(), notice.title);
-                c.send(&c.message(&title, notice.text())?)
+                c.send(&c.message(&title, notice.text(), Some(email_html(notice)))?)
             }
         }
     }
 }
 
 impl Email {
-    fn message(&self, subject: &str, body: String) -> Result<Mail> {
+    /// Plain text, and HTML for mail programs that show it.
+    fn message(&self, subject: &str, body: String, html: Option<String>) -> Result<Mail> {
         let address = |text: &str| -> Result<Mailbox> {
             text.parse()
                 .ok()
@@ -615,7 +690,10 @@ impl Email {
         for to in &self.to {
             mail = mail.to(address(to)?);
         }
-        Ok(mail.body(body)?)
+        Ok(match html {
+            Some(html) => mail.multipart(MultiPart::alternative_plain_html(body, html))?,
+            None => mail.body(body)?,
+        })
     }
 
     fn send(&self, mail: &Mail) -> Result<()> {
@@ -749,9 +827,13 @@ notifications:
                 backup: format!("b{n}"),
                 group: None,
                 made: n % 2,
+                tries: n % 2,
                 failed: 0,
                 size: 10,
                 last_problem: None,
+                last_backup: None,
+                stored_in: Vec::new(),
+                last_backup_local: String::new(),
             })
             .collect();
         notice.retitle();
@@ -762,7 +844,14 @@ notifications:
         for cell in rows.iter().flat_map(|r| r.as_array().unwrap()) {
             assert!(!cell["text"].as_str().unwrap().is_empty(), "{cell}");
         }
-        assert_eq!(rows[1][5]["text"], "did not run");
+        assert_eq!(rows[1][6]["text"], "did not run");
+        assert_eq!(rows[0][4]["text"], "Made (24h)");
+
+        // Email gets the whole table, and nothing of a name is read as HTML.
+        notice.report[0].backup = "<script>".into();
+        let html = email_html(&notice);
+        assert_eq!(html.matches("<tr>").count(), 151);
+        assert!(html.contains("&lt;script&gt;") && !html.contains("<script>"));
         let more = message["blocks"][2]["elements"][0]["text"]
             .as_str()
             .unwrap();

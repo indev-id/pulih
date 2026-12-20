@@ -316,7 +316,8 @@ Every message starts with "Pulih:". `on` says what a channel hears about:
 Many backups a day can make a busy channel. `on: [failure, report]` is quieter: one report a day,
 and a message at once only when something is wrong. The report comes at 18:00 in your `timezone`;
 `report_schedule` changes that. `pulih report` shows it now, and `pulih report --send` sends it.
-In Slack, the report is a table.
+In Slack and email, the report is a table: status, backup, server, where the last backup is
+stored, how many of the tries in 24 hours made one, when the last one was, and why one failed.
 
 A backup can have a `note`, shown in its messages, such as who owns it or where its runbook is. It
 is plain text, so `@name` doesn't call anybody.
@@ -358,7 +359,8 @@ ping_url: https://hc-ping.com/your-id
 
 A webhook gets JSON with `event` (`success`, `failure` or `report`), `title`, `server`, `backup`,
 `group`, `tags`, `error`, `warnings`, `note` and `run`. A report has `report` instead: for each
-backup `backup`, `group`, `made`, `failed`, `size` and `last_problem`. A channel with `groups` sees
+backup `backup`, `group`, `made`, `tries`, `failed`, `size`, `last_problem`, `last_backup` and
+`stored_in`. A channel with `groups` sees
 only those backups in it.
 
 **If Pulih itself stops, it can't tell you.** Set `ping_url` to an uptime service such as
