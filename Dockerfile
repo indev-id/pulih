@@ -6,8 +6,11 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY packaging/pulih.yaml packaging/pulih.yaml
 COPY src src
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+# Intel and ARM are built at the same time. They share the downloads, one at a time, and each
+# has its own build folder.
+ARG TARGETPLATFORM
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/target,id=pulih-target-$TARGETPLATFORM \
     cargo build --release --locked && cp target/release/pulih /pulih
 
 # With the programs that the databases have for their own backups.
