@@ -19,7 +19,7 @@ As in the [README](../README.md#your-first-backup). A few more things:
 The chart is in this repository:
 
 ```bash
-git clone --branch v0.3.0 https://github.com/indev-id/pulih.git && cd pulih
+git clone --branch v0.4.0 https://github.com/indev-id/pulih.git && cd pulih
 ```
 
 **1. Create a key** on your own computer. The private one stays there:
