@@ -322,6 +322,19 @@ stored, how many of the tries in 24 hours made one, when the last one was, and w
 A backup can have a `note`, shown in its messages, such as who owns it or where its runbook is. It
 is plain text, so `@name` doesn't call anybody.
 
+In Slack, a failure calls the whole channel with `@channel`, so it isn't missed among quiet
+messages. Successes and reports call nobody. `mention` changes who is called:
+
+| `mention` | Who is called |
+| --- | --- |
+| `channel` | Everyone in the channel. The default |
+| `here` | Only those online now |
+| `U012ABCDEF` | One person, by their Slack member ID |
+| `S012ABCDEF` | A user group, such as an on-call group |
+| `none` | Nobody |
+
+A member ID is in the person's Slack profile, under ⋮ → Copy member ID.
+
 Test every channel with `pulih test-notify`.
 
 ```yaml
@@ -339,6 +352,7 @@ notifications:
   - type: slack
     webhook_url: ${SLACK_WEBHOOK_URL}
     on: [failure, report]
+    mention: here       # instead of @channel
   - type: discord
     webhook_url: ${DISCORD_WEBHOOK_URL}
   - type: telegram

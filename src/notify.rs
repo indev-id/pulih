@@ -49,6 +49,44 @@ pub struct Hook {
     /// Only backups of these groups.
     #[serde(default)]
     groups: Vec<String>,
+    /// Slack only: who is called when a backup fails. `channel`, `here`, `none`, or the ID of a
+    /// person (`U…`) or user group (`S…`).
+    #[serde(default)]
+    mention: Option<String>,
+}
+
+impl Hook {
+    /// What starts a Slack message of a failure, so that people are called.
+    fn mention(&self, notice: &Notice) -> String {
+        if notice.event != Event::Failure {
+            return String::new();
+        }
+        match self.mention.as_deref().unwrap_or("channel") {
+            "none" => String::new(),
+            "channel" | "here" | "everyone" => {
+                format!("<!{}> ", self.mention.as_deref().unwrap_or("channel"))
+            }
+            id if id.starts_with('S') => format!("<!subteam^{id}> "),
+            id => format!("<@{id}> "),
+        }
+    }
+
+    fn check_mention(&self) -> Result<()> {
+        let Some(mention) = &self.mention else {
+            return Ok(());
+        };
+        let id = mention.len() > 1
+            && mention.starts_with(['U', 'W', 'S'])
+            && mention
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+        if !id && !["channel", "here", "everyone", "none"].contains(&mention.as_str()) {
+            bail!(
+                "mention: `{mention}` is not channel, here, none, or a Slack ID such as U012ABCDEF"
+            );
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -535,17 +573,20 @@ fn email_html(notice: &Notice) -> String {
     html
 }
 
-fn slack(notice: &Notice) -> Value {
+/// `mention` is already in Slack's form, such as `<!channel> `.
+fn slack(notice: &Notice, mention: &str) -> Value {
     let lines = fit(notice.lines(|n| format!("*{n}*"), escape_slack), 2800);
+    let title = format!(
+        "{mention}{} *{}*",
+        notice.icon(),
+        escape_slack(&notice.title)
+    );
     json!({
         // Shown in the notification of the phone.
-        "text": format!("{} {}", notice.icon(), escape_slack(&notice.title)),
+        "text": format!("{mention}{} {}", notice.icon(), escape_slack(&notice.title)),
         "blocks": [{
             "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": format!("{} *{}*\n{lines}", notice.icon(), escape_slack(&notice.title)),
-            },
+            "text": {"type": "mrkdwn", "text": format!("{title}\n{lines}")},
         }],
         "unfurl_links": false,
     })
@@ -594,7 +635,14 @@ impl Channel {
             }
         }
         match self {
-            Self::Slack(c) | Self::Discord(c) => http::check_url(&c.webhook_url),
+            Self::Slack(c) => {
+                c.check_mention()?;
+                http::check_url(&c.webhook_url)
+            }
+            Self::Discord(c) if c.mention.is_some() => {
+                bail!("mention is only for Slack. Discord never calls anybody")
+            }
+            Self::Discord(c) => http::check_url(&c.webhook_url),
             Self::Webhook(c) => http::check_url(&c.url),
             Self::Telegram(c) if !c.chat_id.is_number() && !c.chat_id.is_string() => {
                 bail!("chat_id must be a number or @name")
@@ -644,9 +692,9 @@ impl Channel {
             // Should a workspace not take tables, the report still arrives, as a list.
             Self::Slack(c) if notice.event == Event::Report => {
                 http::post(&c.webhook_url, &[], &slack_table(notice))
-                    .or_else(|_| http::post(&c.webhook_url, &[], &slack(notice)))
+                    .or_else(|_| http::post(&c.webhook_url, &[], &slack(notice, "")))
             }
-            Self::Slack(c) => http::post(&c.webhook_url, &[], &slack(notice)),
+            Self::Slack(c) => http::post(&c.webhook_url, &[], &slack(notice, &c.mention(notice))),
             Self::Discord(c) => http::post(&c.webhook_url, &[], &discord(notice)),
             Self::Webhook(c) => {
                 let headers: Vec<(&str, &str)> = c
@@ -896,13 +944,44 @@ notifications:
     #[test]
     fn messages_are_escaped() {
         let notice = Notice::of_run(&config(), &run("shop", Status::Failed));
-        let text = slack(&notice)["blocks"][0]["text"]["text"].to_string();
+        let text = slack(&notice, "")["blocks"][0]["text"]["text"].to_string();
         assert!(text.contains("*Pulih: Backup of shop failed*"), "{text}");
         assert!(text.contains("Shop &lt;b&gt;") && text.contains("no &lt;space&gt;"));
         assert!(!text.contains("Size"));
         assert_eq!(discord(&notice)["allowed_mentions"]["parse"], json!([]));
         let notice = Notice::of_run(&config(), &run("shop", Status::Ok));
-        assert!(slack(&notice).to_string().contains("1.0 KB (data: 5.0 KB)"));
+        assert!(
+            slack(&notice, "")
+                .to_string()
+                .contains("1.0 KB (data: 5.0 KB)")
+        );
+    }
+
+    #[test]
+    fn failures_call_people_in_slack() {
+        let c = config();
+        let hook = |mention: &str| -> Hook {
+            serde_yaml_ng::from_str(&format!("{{webhook_url: 'https://h.test', {mention}}}"))
+                .unwrap()
+        };
+        let failed = Notice::of_run(&c, &run("shop", Status::Failed));
+        let fine = Notice::of_run(&c, &run("shop", Status::Ok));
+        assert_eq!(hook("").mention(&failed), "<!channel> ");
+        assert_eq!(hook("").mention(&fine), "");
+        assert_eq!(hook("mention: here").mention(&failed), "<!here> ");
+        assert_eq!(hook("mention: none").mention(&failed), "");
+        assert_eq!(hook("mention: U012AB").mention(&failed), "<@U012AB> ");
+        assert_eq!(hook("mention: S0OPS").mention(&failed), "<!subteam^S0OPS> ");
+        assert!(hook("mention: '@dina'").check_mention().is_err());
+        let message = slack(&failed, &hook("").mention(&failed));
+        assert!(
+            message["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("<!channel> ❌")
+        );
+        // A note can't call anybody: only the mention is Slack's own markup.
+        assert!(!message.to_string().contains("<!everyone>"));
     }
 
     #[test]
