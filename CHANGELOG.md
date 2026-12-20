@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A `${NAME}` that is not in the environment is read from the systemd credentials of the service.
+  With `systemd-creds`, the passwords can be locked to the machine
+- `pulih check` warns when every user on the server can read `.env` or `pulih.env`
+- The security docs explain how to keep the passwords of Pulih safe
+
 ## 0.3.0
 
 - A daily report of every backup, for channels with `report` in `on`. It is off by default, and
