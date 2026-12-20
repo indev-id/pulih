@@ -512,17 +512,11 @@ fn slack_table(notice: &Notice, mention: &str) -> Value {
         used += size;
         rows.push(row.iter().map(|c| cell(c)).collect());
     }
-    let head = notice
-        .facts_lines(&|n: &str| format!("*{n}*"), &escape_slack)
-        .join("\n");
-    let mut blocks = vec![
-        json!({"type": "section", "text": {"type": "mrkdwn",
-            "text": format!("{mention}{} *{}*\n{head}", notice.icon(), escape_slack(&notice.title))}}),
-        json!({"type": "table", "rows": rows, "column_settings": [
-            {}, {"is_wrapped": true}, {"is_wrapped": true}, {"is_wrapped": true},
-            {"align": "right"}, {}, {"is_wrapped": true},
-        ]}),
-    ];
+    let mut blocks = slack_head(notice, mention);
+    blocks.push(json!({"type": "table", "rows": rows, "column_settings": [
+        {}, {"is_wrapped": true}, {"is_wrapped": true}, {"is_wrapped": true},
+        {"align": "right"}, {}, {"is_wrapped": true},
+    ]}));
     if left_out > 0 {
         blocks.push(json!({"type": "context", "elements": [
             {"type": "mrkdwn", "text": format!("…and {left_out} more. `pulih report` shows all of them")}
@@ -580,21 +574,95 @@ fn email_html(notice: &Notice) -> String {
     html
 }
 
+/// Inline code in Slack. It has no way to escape a backtick, so that becomes a quote.
+fn slack_code(text: &str) -> String {
+    format!("`{}`", escape_slack(&text.replace('`', "'")))
+}
+
+fn cut(text: &str, chars: usize) -> String {
+    match text.char_indices().nth(chars) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
+}
+
+/// The title, the facts as a list, and what went wrong. Names are code, so they stand out.
+fn slack_head(notice: &Notice, mention: &str) -> Vec<Value> {
+    let mut title = escape_slack(&notice.title);
+    if !notice.backup.is_empty() && notice.event != Event::Report {
+        let name = escape_slack(&notice.backup);
+        title = title.replacen(&name, &slack_code(&notice.backup), 1);
+    }
+    let codes = |values: &[String]| values.iter().map(|v| slack_code(v)).collect::<Vec<_>>();
+    let mut facts = vec![format!("• *Server:* {}", slack_code(&notice.server))];
+    if let Some(group) = &notice.group {
+        facts.push(format!("• *Group:* {}", slack_code(group)));
+    }
+    if !notice.tags.is_empty() {
+        facts.push(format!("• *Tags:* {}", codes(&notice.tags).join(" ")));
+    }
+    for (name, value) in &notice.facts {
+        let value = match *name {
+            "Stored in" => {
+                let places: Vec<String> = value.split(", ").map(String::from).collect();
+                codes(&places).join(" ")
+            }
+            _ => escape_slack(value),
+        };
+        facts.push(format!("• *{name}:* {value}"));
+    }
+    let mut blocks = vec![
+        json!({"type": "section", "text": {"type": "mrkdwn",
+            "text": format!("{mention}{} *{title}*", notice.icon())}}),
+        json!({"type": "section", "text": {"type": "mrkdwn", "text": fit(facts, 2800)}}),
+    ];
+    if let Some(error) = &notice.error {
+        // A code block keeps the message of a tool as it is.
+        let error = escape_slack(&cut(error, 2500).replace("```", "` ` `"));
+        blocks.push(json!({"type": "section", "text": {"type": "mrkdwn",
+            "text": format!("*Problem*\n```{error}```")}}));
+    }
+    if !notice.warnings.is_empty() {
+        let warnings = notice
+            .warnings
+            .iter()
+            .map(|w| format!("⚠️ {}", escape_slack(&cut(w, 500))))
+            .collect();
+        blocks.push(json!({"type": "section", "text": {"type": "mrkdwn",
+            "text": fit(warnings, 2800)}}));
+    }
+    blocks
+}
+
 /// `mention` is already in Slack's form, such as `<!channel> `.
 fn slack(notice: &Notice, mention: &str) -> Value {
-    let lines = fit(notice.lines(|n| format!("*{n}*"), escape_slack), 2800);
-    let title = format!(
-        "{mention}{} *{}*",
-        notice.icon(),
-        escape_slack(&notice.title)
-    );
+    let mut blocks = slack_head(notice, mention);
+    // Only when a workspace refuses the table of a report.
+    if !notice.report.is_empty() {
+        let lines = notice
+            .report
+            .iter()
+            .map(|s| {
+                format!(
+                    "{} {}: {}",
+                    s.icon(),
+                    slack_code(&s.backup),
+                    escape_slack(&s.text())
+                )
+            })
+            .collect();
+        blocks
+            .push(json!({"type": "section", "text": {"type": "mrkdwn", "text": fit(lines, 2800)}}));
+    }
+    if let Some(note) = &notice.note {
+        blocks.push(json!({"type": "context", "elements": [
+            {"type": "mrkdwn", "text": format!("📝 {}", escape_slack(&cut(note, 1000)))}
+        ]}));
+    }
     json!({
         // Shown in the notification of the phone.
         "text": format!("{mention}{} {}", notice.icon(), escape_slack(&notice.title)),
-        "blocks": [{
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": format!("{title}\n{lines}")},
-        }],
+        "blocks": blocks,
         "unfurl_links": false,
     })
 }
@@ -894,7 +962,7 @@ notifications:
             .collect();
         notice.retitle();
         let message = slack_table(&notice, "");
-        let rows = message["blocks"][1]["rows"].as_array().unwrap();
+        let rows = message["blocks"][2]["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 100);
         // Slack refuses an empty cell.
         for cell in rows.iter().flat_map(|r| r.as_array().unwrap()) {
@@ -908,7 +976,7 @@ notifications:
         let html = email_html(&notice);
         assert_eq!(html.matches("<tr>").count(), 151);
         assert!(html.contains("&lt;script&gt;") && !html.contains("<script>"));
-        let more = message["blocks"][2]["elements"][0]["text"]
+        let more = message["blocks"][3]["elements"][0]["text"]
             .as_str()
             .unwrap();
         assert!(more.starts_with("…and 51 more"), "{more}");
@@ -952,8 +1020,10 @@ notifications:
     #[test]
     fn messages_are_escaped() {
         let notice = Notice::of_run(&config(), &run("shop", Status::Failed));
-        let text = slack(&notice, "")["blocks"][0]["text"]["text"].to_string();
-        assert!(text.contains("*Pulih: Backup of shop failed*"), "{text}");
+        let text = slack(&notice, "").to_string();
+        assert!(text.contains("*Pulih: Backup of `shop` failed*"), "{text}");
+        assert!(text.contains("• *Server:* `"), "{text}");
+        assert!(text.contains("*Problem*\\n```"), "{text}");
         assert!(text.contains("Shop &lt;b&gt;") && text.contains("no &lt;space&gt;"));
         assert!(!text.contains("Size"));
         assert_eq!(discord(&notice)["allowed_mentions"]["parse"], json!([]));
