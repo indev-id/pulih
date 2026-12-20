@@ -309,6 +309,27 @@ impl Notice {
 
     /// Every line after the title.
     fn lines(&self, bold: impl Fn(&str) -> String, plain: impl Fn(&str) -> String) -> Vec<String> {
+        let mut lines = self.facts_lines(&bold, &plain);
+        if !self.report.is_empty() {
+            lines.push(String::new());
+        }
+        for summary in &self.report {
+            lines.push(format!(
+                "{} {}: {}",
+                summary.icon(),
+                bold(&summary.backup),
+                plain(&summary.text())
+            ));
+        }
+        lines
+    }
+
+    /// The lines after the title, without the backups of a report.
+    fn facts_lines(
+        &self,
+        bold: &impl Fn(&str) -> String,
+        plain: &impl Fn(&str) -> String,
+    ) -> Vec<String> {
         let mut lines = Vec::new();
         let mut fact = |name: &str, value: &str| {
             lines.push(format!("{}: {}", bold(name), plain(value)));
@@ -331,17 +352,6 @@ impl Notice {
         }
         if let Some(note) = &self.note {
             fact("Note", note);
-        }
-        if !self.report.is_empty() {
-            lines.push(String::new());
-        }
-        for summary in &self.report {
-            lines.push(format!(
-                "{} {}: {}",
-                summary.icon(),
-                bold(&summary.backup),
-                plain(&summary.text())
-            ));
         }
         lines
     }
@@ -382,6 +392,73 @@ fn fit(lines: Vec<String>, limit: usize) -> String {
     }
     out.pop();
     out
+}
+
+/// A report as a table. Slack takes 100 rows, and 10,000 characters in all cells.
+fn slack_table(notice: &Notice) -> Value {
+    // Slack refuses an empty cell.
+    let cell =
+        |text: &str| json!({"type": "raw_text", "text": if text.is_empty() { "-" } else { text }});
+    let mut rows = vec![
+        ["Status", "Backup", "Made", "Size", "Failed", "Last problem"]
+            .map(cell)
+            .to_vec(),
+    ];
+    let mut used = 0;
+    let mut left_out = 0;
+    for summary in &notice.report {
+        let problem: String = summary
+            .last_problem
+            .as_deref()
+            .unwrap_or_default()
+            .chars()
+            .take(120)
+            .collect();
+        let row = [
+            summary.icon().to_string(),
+            summary.backup.clone(),
+            summary.made.to_string(),
+            if summary.made > 0 {
+                text::size(summary.size)
+            } else {
+                "-".into()
+            },
+            summary.failed.to_string(),
+            if summary.made == 0 && summary.failed == 0 {
+                "did not run".into()
+            } else {
+                problem
+            },
+        ];
+        let size: usize = row.iter().map(|c| c.chars().count()).sum();
+        if rows.len() >= 100 || used + size > 9000 {
+            left_out += 1;
+            continue;
+        }
+        used += size;
+        rows.push(row.iter().map(|c| cell(c)).collect());
+    }
+    let head = notice
+        .facts_lines(&|n: &str| format!("*{n}*"), &escape_slack)
+        .join("\n");
+    let mut blocks = vec![
+        json!({"type": "section", "text": {"type": "mrkdwn",
+            "text": format!("{} *{}*\n{head}", notice.icon(), escape_slack(&notice.title))}}),
+        json!({"type": "table", "rows": rows, "column_settings": [
+            {}, {"is_wrapped": true}, {"align": "right"}, {"align": "right"}, {"align": "right"},
+            {"is_wrapped": true},
+        ]}),
+    ];
+    if left_out > 0 {
+        blocks.push(json!({"type": "context", "elements": [
+            {"type": "mrkdwn", "text": format!("…and {left_out} more. `pulih report` shows all of them")}
+        ]}));
+    }
+    json!({
+        "text": format!("{} {}", notice.icon(), escape_slack(&notice.title)),
+        "blocks": blocks,
+        "unfurl_links": false,
+    })
 }
 
 fn slack(notice: &Notice) -> Value {
@@ -490,6 +567,11 @@ impl Channel {
 
     pub fn send(&self, notice: &Notice) -> Result<()> {
         match self {
+            // Should a workspace not take tables, the report still arrives, as a list.
+            Self::Slack(c) if notice.event == Event::Report => {
+                http::post(&c.webhook_url, &[], &slack_table(notice))
+                    .or_else(|_| http::post(&c.webhook_url, &[], &slack(notice)))
+            }
             Self::Slack(c) => http::post(&c.webhook_url, &[], &slack(notice)),
             Self::Discord(c) => http::post(&c.webhook_url, &[], &discord(notice)),
             Self::Webhook(c) => {
@@ -656,6 +738,35 @@ notifications:
         let part = channel.part(&notice);
         assert_eq!(part.report.len(), 1);
         assert_eq!(part.title, "Pulih: Daily report, 1 of 1 had a failure");
+    }
+
+    #[test]
+    fn a_report_is_a_table_in_slack() {
+        let c = config();
+        let mut notice = Notice::new(&c, "", Event::Report, String::new());
+        notice.report = (0..150)
+            .map(|n| Summary {
+                backup: format!("b{n}"),
+                group: None,
+                made: n % 2,
+                failed: 0,
+                size: 10,
+                last_problem: None,
+            })
+            .collect();
+        notice.retitle();
+        let message = slack_table(&notice);
+        let rows = message["blocks"][1]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 100);
+        // Slack refuses an empty cell.
+        for cell in rows.iter().flat_map(|r| r.as_array().unwrap()) {
+            assert!(!cell["text"].as_str().unwrap().is_empty(), "{cell}");
+        }
+        assert_eq!(rows[1][5]["text"], "did not run");
+        let more = message["blocks"][2]["elements"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(more.starts_with("…and 51 more"), "{more}");
     }
 
     #[test]

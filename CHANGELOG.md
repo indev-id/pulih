@@ -3,7 +3,7 @@
 ## Unreleased
 
 - A daily report of every backup, for channels with `report` in `on`. It is off by default, and
-  `on: [failure, report]` makes a quiet channel. `pulih report` shows it
+  `on: [failure, report]` makes a quiet channel. In Slack it is a table. `pulih report` shows it
 - `note` on a backup, shown in its notifications
 
 ## 0.2.0

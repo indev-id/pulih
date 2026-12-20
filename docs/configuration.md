@@ -316,6 +316,7 @@ Every message starts with "Pulih:". `on` says what a channel hears about:
 Many backups a day can make a busy channel. `on: [failure, report]` is quieter: one report a day,
 and a message at once only when something is wrong. The report comes at 18:00 in your `timezone`;
 `report_schedule` changes that. `pulih report` shows it now, and `pulih report --send` sends it.
+In Slack, the report is a table.
 
 A backup can have a `note`, shown in its messages, such as who owns it or where its runbook is. It
 is plain text, so `@name` doesn't call anybody.
