@@ -179,6 +179,12 @@ enum Command {
     },
     /// Send a test message to every channel
     TestNotify,
+    /// Show how every backup went in the last 24 hours, as the daily report says it
+    Report {
+        /// Also send it to the channels that have `report` in `on`
+        #[arg(long)]
+        send: bool,
+    },
     /// Exit with 0 while `pulih watch` works, for Docker and Kubernetes
     #[command(hide = true)]
     Health,
@@ -231,11 +237,8 @@ fn run(cli: Cli) -> Result<Result<(), Unhealthy>> {
         Command::Keygen { file } => {
             let (key, public) = keygen(&file)?;
             println!("Private key: {}", key.display());
-            println!("Public key:  {}", public.display());
-            println!(
-                "\nKeep a copy of the private key away from this computer. Without it, nobody"
-            );
-            println!("can open the backups.");
+            println!("Public key:  {}\n", public.display());
+            print(&save_key(&key, &Paint::stdout()))?;
         }
         Command::Check { key } => healthy = check(&load()?, &key)?,
         Command::Backup { names, group } => healthy = back_up(&load()?.0, names, group)?,
@@ -338,6 +341,30 @@ fn run(cli: Cli) -> Result<Result<(), Unhealthy>> {
                 }
             }
         }
+        Command::Report { send } => {
+            let (config, _) = load()?;
+            let state = State::open(&config.data_dir)?;
+            let notice = Notice::of_day(
+                &config,
+                &state,
+                chrono::Utc::now() - chrono::TimeDelta::hours(24),
+            )?;
+            print!("{}", notice.text());
+            if send {
+                if !config
+                    .notifications
+                    .iter()
+                    .any(|c| c.hears(crate::notify::Event::Report))
+                {
+                    bail!("no channel has `report` in `on`");
+                }
+                let problems = crate::notify::send(&config, &notice);
+                for problem in &problems {
+                    println!("{problem}");
+                }
+                healthy = problems.is_empty();
+            }
+        }
         Command::Health => {
             let (config, _) = load()?;
             healthy = State::open(&config.data_dir)?.watching()?;
@@ -362,12 +389,20 @@ fn create(path: &Path, text: &str, mode: u32) -> Result<()> {
         .create_new(true)
         .mode(mode)
         .open(path)
-        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            // A key that is gone after a power cut would take its backups with it.
+            file.sync_all()
+        })
         .with_context(|| format!("cannot create {}", path.display()))
 }
 
 fn keygen(base: &Path) -> Result<(PathBuf, PathBuf)> {
-    let (key, public) = (base.with_extension("key"), base.with_extension("pub"));
+    // Not `with_extension`, which would make the same files for `shop.a` and `shop.b`.
+    let base = base.to_str().context("the name has invalid characters")?;
+    let base = base.strip_suffix(".key").unwrap_or(base);
+    let key = PathBuf::from(format!("{base}.key"));
+    let public = PathBuf::from(format!("{base}.pub"));
     for path in [&key, &public] {
         if path.exists() {
             // Overwriting a key would make all its backups unreadable.
@@ -380,6 +415,39 @@ fn keygen(base: &Path) -> Result<(PathBuf, PathBuf)> {
     Ok((key, public))
 }
 
+/// Printed whenever a key was made. The key itself is not: the output may end up in a log.
+fn save_key(key: &Path, paint: &Paint) -> String {
+    let file = key.display().to_string();
+    // Safe to paste, whatever the folder is called.
+    let quoted = if file
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
+    {
+        file.clone()
+    } else {
+        format!("'{}'", file.replace('\'', "'\\''"))
+    };
+    let line = paint.color(Color::Yellow, &"━".repeat(76));
+    let title = paint.color(Color::Bold, &format!("SAVE THIS KEY NOW: {file}"));
+    format!(
+        "{line}
+  {title}
+
+  It is the only thing that opens your backups. If it is lost, they are lost:
+  nobody can reset it. Whoever has it can read all of them, so never send it by
+  chat or email. Put a copy into one of these before you go on:
+
+    1Password   op document create {quoted} --title 'Pulih backup key'
+    Vault       vault kv put secret/pulih key=@{quoted}
+    By hand     cat {quoted}
+                and copy all of it into your password manager
+
+  Then see whether the copy is good:  pulih check --key COPY
+{line}
+"
+    )
+}
+
 fn init(path: &Path) -> Result<()> {
     if path.exists() {
         bail!("{} already exists", path.display());
@@ -389,20 +457,21 @@ fn init(path: &Path) -> Result<()> {
         fs::create_dir_all(folder)?;
     }
     let key = folder.join("pulih.key");
-    if !key.exists() {
+    let new_key = !key.exists();
+    if new_key {
         keygen(&folder.join("pulih"))?;
     }
     crate::state::private_folder(&folder.join("backups"))?;
     // It may get passwords later.
     create(path, include_str!("../packaging/pulih.yaml"), 0o600)?;
-    println!("Created {}", path.display());
+    println!("Created {}\n", path.display());
+    if new_key {
+        print(&save_key(&key, &Paint::stdout()))?;
+    } else {
+        println!("{} was there already, and is used.", key.display());
+    }
     println!(
-        "Created {}, the only key that opens your backups.",
-        key.display()
-    );
-    println!("\nCopy it to a safe place now, such as your password manager. Then:");
-    println!(
-        "\n  1. Add your databases and storage to {}",
+        "\nThen:\n\n  1. Add your databases and storage to {}",
         path.display()
     );
     println!("  2. pulih check");
@@ -580,12 +649,21 @@ fn restore(config: &Config, which: &Which, key: &Key, options: &Options, yes: bo
     let target = restore::target(config, &found, options.to)?;
     let m = &found.manifest;
     let made = m.created_at.with_timezone(&config.zone()?);
-    eprintln!("Restore  {} ({}, {})", m.id, m.kind, text::size(m.size));
-    eprintln!("Made     {}", made.format("%Y-%m-%d %H:%M %Z"));
-    eprintln!("From     {}", found.storage_name);
-    eprintln!("To       {}", target.describe());
+    let paint = Paint::stderr();
+    let label = |text| paint.color(Color::Dim, text);
+    let id = paint.color(Color::Bold, &m.id);
+    eprintln!(
+        "{}  {id} ({}, {})",
+        label("Restore"),
+        m.kind,
+        text::size(m.size)
+    );
+    eprintln!("{}     {}", label("Made"), made.format("%Y-%m-%d %H:%M %Z"));
+    eprintln!("{}     {}", label("From"), found.storage_name);
+    eprintln!("{}       {}", label("To"), target.describe());
     if options.overwrite {
-        eprintln!("\nThis replaces what is there now.");
+        let text = "This replaces what is there now.";
+        eprintln!("\n{}", paint.color(Color::Yellow, text));
     }
     if !yes {
         if !io::stdin().is_terminal() {
@@ -599,9 +677,9 @@ fn restore(config: &Config, which: &Which, key: &Key, options: &Options, yes: bo
         }
     }
     for warning in restore::run(config, &found, &keys, &target, options)? {
-        eprintln!("warning: {warning}");
+        eprintln!("{} {warning}", paint.color(Color::Yellow, "warning:"));
     }
-    eprintln!("\nRestored.");
+    eprintln!("\n{}", paint.color(Color::Green, "Restored."));
     Ok(())
 }
 
@@ -639,7 +717,7 @@ fn download(
     encrypted: bool,
 ) -> Result<()> {
     let found = catalog::find(config, &which.backup, which.from.as_deref())?;
-    verify::check_history(&found, &State::open(&config.data_dir)?)?;
+    verify::check_origin(&found, config, &State::open(&config.data_dir)?)?;
     let m = &found.manifest;
     if encrypted {
         let output = output.unwrap_or_else(|| m.file().into());
@@ -677,8 +755,9 @@ fn decrypt(file: &Path, keys: &Keys, output: Option<PathBuf>) -> Result<()> {
             .into(),
     };
     let input = File::open(file).with_context(|| format!("cannot read {}", file.display()))?;
+    let encrypted = name.ends_with(".age");
     write_to(&output, |out| {
-        io::copy(&mut crypt::open(input, keys)?, out).context("the file is damaged")?;
+        io::copy(&mut crypt::open(input, keys, encrypted)?, out).context("the file is damaged")?;
         Ok(())
     })?;
     if output != Path::new("-") {
@@ -745,7 +824,7 @@ fn verify_some(
     for name in names {
         let check = || -> Result<String> {
             let found = catalog::find(config, &name, from)?;
-            let result = verify::verify(&found, keys, &state)?;
+            let result = verify::verify(&found, config, keys, &state)?;
             Ok(format!(
                 "{} in {}: {result}",
                 found.manifest.id, found.storage_name
@@ -782,10 +861,30 @@ fn prune(config: &Config, names: Vec<String>, dry_run: bool) -> Result<()> {
                 plan.keep.len(),
                 plan.delete.len()
             );
-            for manifest in &plan.delete {
-                println!("  {}", manifest.id);
+            for id in &plan.delete {
+                println!("  {id}");
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_new_key_comes_with_a_warning_but_is_not_printed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, public) = keygen(&dir.path().join("shop.prod")).unwrap();
+        assert!(key.ends_with("shop.prod.key") && public.ends_with("shop.prod.pub"));
+        // The same name again, however it is written, must not replace it.
+        assert!(keygen(&dir.path().join("shop.prod.key")).is_err());
+        let text = save_key(&key, &Paint::none());
+        assert!(text.contains("SAVE THIS KEY NOW") && text.contains("op document create"));
+        assert!(!text.contains("AGE-SECRET-KEY"));
+        let text = save_key(Path::new("my key's.key"), &Paint::none());
+        assert!(text.contains(r"cat 'my key'\''s.key'"), "{text}");
+    }
 }

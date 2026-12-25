@@ -155,11 +155,11 @@ impl Config {
         Self { url: url.into() }
     }
 
-    fn address(&self) -> Result<Address> {
+    pub fn address(&self) -> Result<Address> {
         Address::parse(&self.url, &SCHEMES)
     }
 
-    fn encrypted(&self) -> bool {
+    pub fn encrypted(&self) -> bool {
         self.url.starts_with("rediss:") || self.url.starts_with("valkeys:")
     }
 

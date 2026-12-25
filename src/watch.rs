@@ -6,7 +6,7 @@ use crate::config::{Config, Schedule};
 use crate::crypt::Keys;
 use crate::http;
 use crate::log;
-use crate::notify::{self, Notice};
+use crate::notify::{self, Event, Notice};
 use crate::state::{Run, State, Status};
 use crate::stop;
 use crate::text;
@@ -19,6 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const VERIFY: &str = "verify";
+const REPORT: &str = "report";
 
 /// When a backup should run next. A time that was missed, because the computer was off, is in
 /// the past, so it runs at once.
@@ -77,16 +78,27 @@ pub fn run(config: &Config, keys: &Keys) -> Result<()> {
     if verify.is_some() && state.noted(VERIFY)?.is_none() {
         state.note(VERIFY)?;
     }
+    let wanted = config.notifications.iter().any(|c| c.hears(Event::Report));
+    let daily = wanted.then(|| config.report_schedule()).transpose()?;
+    // The first report comes at its time, not when Pulih starts.
+    if daily.is_some() && state.noted(REPORT)?.is_none() {
+        state.note(REPORT)?;
+    }
 
     let (done, finished) = mpsc::channel::<&str>();
     let mut running: HashSet<&str> = HashSet::new();
     let mut pinged: Option<Instant> = None;
+    let mut noted: Option<Instant> = None;
     thread::scope(|scope| -> Result<()> {
         while !stop::stopped() {
             while let Ok(name) = finished.try_recv() {
                 running.remove(name);
             }
-            state.note("heartbeat")?;
+            // Every write wears a small disk, so not more often than needed.
+            if noted.is_none_or(|at| at.elapsed() > Duration::from_secs(30)) {
+                noted = Some(Instant::now());
+                state.note("heartbeat")?;
+            }
             if let Some(url) = &config.ping_url
                 && pinged.is_none_or(|at| at.elapsed() > Duration::from_secs(60))
             {
@@ -136,6 +148,20 @@ pub fn run(config: &Config, keys: &Keys) -> Result<()> {
                 state.note(VERIFY)?;
                 verify_all(config, keys, &state);
             }
+            if let Some(schedule) = &daily
+                && state
+                    .noted(REPORT)?
+                    .and_then(|at| schedule.next(at))
+                    .is_some_and(|at| at <= now)
+            {
+                // Written down first, so that a failure doesn't send it again and again.
+                state.note(REPORT)?;
+                match notify::send_report(config, &state) {
+                    Ok(problems) if problems.is_empty() => log!("daily report sent"),
+                    Ok(problems) => problems.iter().for_each(|p| log!("{p}")),
+                    Err(e) => log!("the daily report: {e:#}"),
+                }
+            }
             stop::sleep(Duration::from_secs(5));
         }
         log!("stopping");
@@ -152,7 +178,7 @@ fn verify_all(config: &Config, keys: &Keys, state: &State) {
         let _ = state.note("heartbeat");
         let check = || {
             let found = catalog::find(config, name, None)?;
-            verify::verify(&found, keys, state)
+            verify::verify(&found, config, keys, state)
         };
         match check() {
             Ok(result) => log!("{name}: verified: {result}"),

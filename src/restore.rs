@@ -42,7 +42,7 @@ pub fn run(
         );
     }
     let state = State::open(&config.data_dir)?;
-    verify::check_history(found, &state)?;
+    verify::check_origin(found, config, &state)?;
 
     // Downloaded and checked as a whole first, still encrypted. The target must never get the
     // first half of a damaged backup.
@@ -56,7 +56,7 @@ pub fn run(
     verify::copy_to(found, &mut file)?;
     drop(file);
 
-    let open = || crypt::open(File::open(&path)?, keys);
+    let open = || crypt::open(File::open(&path)?, keys, manifest.encrypted);
     let mut plain = open()?;
     let restore = Restore {
         work: Work {
@@ -82,6 +82,13 @@ pub fn import_hint(kind: &str, extension: &str, file: &str) -> Option<String> {
         ("mysql", _) => format!("mariadb DATABASE < {file}"),
         ("mongodb", _) => format!("mongorestore --archive={file}"),
         ("redis", _) => format!("start the server with {file} as its dump.rdb"),
+        ("clickhouse", _) => {
+            format!("clickhouse-client --insert_allow_materialized_columns=1 --queries-file={file}")
+        }
+        ("etcd", _) => format!("etcdutl snapshot restore {file} --data-dir NEW_FOLDER"),
+        ("consul", _) => format!("consul snapshot restore {file}"),
+        ("vault", _) => format!("vault operator raft snapshot restore -force {file}"),
+        ("rabbitmq", _) => format!("rabbitmqctl import_definitions {file}"),
         ("files" | "s3", _) => format!("tar -xf {file}"),
         _ => return None,
     })

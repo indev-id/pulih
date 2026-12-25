@@ -116,10 +116,13 @@ impl Server {
     /// Returns whether the whole file, up to its end, was sent.
     fn answer(&self, mut stream: TcpStream, found: &Found) -> Result<bool> {
         stream.set_nonblocking(false)?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         stream.set_write_timeout(Some(Duration::from_secs(60)))?;
-        // Small enough that nobody can fill the memory.
-        let mut lines = BufReader::new((&mut stream).take(16 << 10)).lines();
+        // Small and soon enough that nobody can fill the memory, or block the others for long.
+        let request = Hurry {
+            stream: &stream,
+            end: Instant::now() + Duration::from_secs(10),
+        };
+        let mut lines = BufReader::new(request.take(16 << 10)).lines();
         let first = lines.next().context("an empty request")??;
         let mut range = None;
         for line in lines {
@@ -191,6 +194,23 @@ impl Server {
         let sent = io::copy(&mut file.take(end - offset), &mut stream)?;
         stream.flush()?;
         Ok(end == size && sent == end - offset)
+    }
+}
+
+/// Gives the other side a limited time for everything, not for each byte.
+struct Hurry<'a> {
+    stream: &'a TcpStream,
+    end: Instant,
+}
+
+impl Read for Hurry<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
     }
 }
 

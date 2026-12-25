@@ -118,11 +118,15 @@ impl<W: Write> Write for Sealer<W> {
     }
 }
 
-/// Decrypts and decompresses. Whether the file is encrypted is read from the file itself.
-pub fn open<'a>(input: impl Read + 'a, keys: &Keys) -> Result<Box<dyn Read + 'a>> {
+/// Decrypts and decompresses. A file that should be `encrypted` and is not is refused: without any
+/// key, somebody could have put it there.
+pub fn open<'a>(input: impl Read + 'a, keys: &Keys, encrypted: bool) -> Result<Box<dyn Read + 'a>> {
     let mut input = BufReader::with_capacity(1 << 17, input);
     let start = io::BufRead::fill_buf(&mut input)?;
     if !start.starts_with(AGE_MAGIC) {
+        if encrypted {
+            bail!("the file is not encrypted, but it should be. Somebody may have changed it");
+        }
         return Ok(Box::new(zstd::Decoder::with_buffer(input)?));
     }
     if keys.0.is_empty() {
@@ -256,7 +260,7 @@ mod tests {
 
     fn unseal(data: &[u8], keys: &Keys) -> Result<Vec<u8>> {
         let mut out = Vec::new();
-        open(data, keys)?.read_to_end(&mut out)?;
+        open(data, keys, data.starts_with(AGE_MAGIC))?.read_to_end(&mut out)?;
         Ok(out)
     }
 
@@ -299,6 +303,7 @@ mod tests {
     fn unencrypted() {
         let (sealed, _) = seal(b"hello", &[]);
         assert_eq!(unseal(&sealed, &Keys::default()).unwrap(), b"hello");
+        assert!(open(&sealed[..], &Keys::default(), true).is_err());
     }
 
     #[test]

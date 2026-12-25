@@ -7,7 +7,8 @@
 #   sudo cp packaging/pulih.service /etc/systemd/system/
 #   sudo systemctl enable --now pulih
 #
-# Put secrets such as DB_PASSWORD=... in /etc/pulih/pulih.env (chmod 600).
+# Put secrets such as DB_PASSWORD=... in /etc/pulih/pulih.env (chmod 600), or lock them to this
+# machine with systemd-creds: see docs/security.md#credentials.
 # The programs of the databases, such as pg_dump, must be installed too.
 
 [Unit]
@@ -19,6 +20,7 @@ Wants=network-online.target
 [Service]
 ExecStart=/usr/local/bin/pulih --config /etc/pulih/pulih.yaml watch
 EnvironmentFile=-/etc/pulih/pulih.env
+#LoadCredentialEncrypted=DB_PASSWORD:/etc/credstore.encrypted/DB_PASSWORD
 Environment=PULIH_DATA_DIR=/var/lib/pulih
 Restart=on-failure
 RestartSec=10

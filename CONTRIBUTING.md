@@ -28,6 +28,14 @@ Back up real servers, destroy their data, restore it and compare. It needs only 
 sh tests/lab/run.sh
 ```
 
+```bash
+sh tests/lab/services.sh
+```
+
+```bash
+sh tests/lab/server.sh
+```
+
 The same for the Helm chart, in a real Kubernetes inside Docker. It also needs Helm:
 
 ```bash
@@ -51,3 +59,8 @@ place in the lab that destroys the data and restores it.
 
 Pulih is under the [GPL-3.0-or-later](LICENSE). By contributing you agree that your work is published
 under it too. You keep your copyright.
+
+## Pictures
+
+`python3 assets/brand/build.py` draws the banner. The terminal pictures are real output, made with
+[Codeshot](https://codeshot.io/terminal): theme Dracula, backdrop Mint, size 13.

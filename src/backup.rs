@@ -13,6 +13,8 @@ use crate::storage::Storage;
 use crate::text;
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, TimeDelta, Utc};
+use chrono_tz::Tz;
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -243,6 +245,9 @@ pub fn check_content(manifest: &Manifest, size: u64, start: &[u8]) -> Result<()>
         ("redis", _) => start.starts_with(b"REDIS") || start.starts_with(b"VALKEY"),
         ("mongodb", _) => start.starts_with(&[0x6d, 0xe2, 0x99, 0x81]),
         ("sqlite", _) => start.starts_with(b"SQLite format 3\0"),
+        ("consul" | "vault", _) => start.starts_with(&[0x1f, 0x8b]),
+        ("clickhouse", _) => start.starts_with(b"-- {"),
+        ("elasticsearch" | "rabbitmq" | "typesense" | "algolia", _) => start.starts_with(b"{"),
         ("postgres" | "mysql", _) => !start.contains(&0),
         _ => true,
     };
@@ -283,12 +288,13 @@ impl<W: Write> Write for Meter<'_, W> {
     }
 }
 
-/// What would be deleted from a storage.
+/// What would be deleted from a storage: IDs of backups.
+#[derive(Debug, Default)]
 pub struct Plan {
-    pub keep: Vec<Manifest>,
-    pub delete: Vec<Manifest>,
-    /// Files of uploads that never finished.
-    leftovers: Vec<String>,
+    pub keep: Vec<String>,
+    pub delete: Vec<String>,
+    /// The files to delete, in this order.
+    files: Vec<String>,
 }
 
 pub fn plan(
@@ -297,49 +303,100 @@ pub fn plan(
     keep: &retention::Keep,
     config: &Config,
 ) -> Result<Plan> {
-    let listing = catalog::list(storage, backup)?;
-    let times: Vec<DateTime<Utc>> = listing.manifests.iter().map(|m| m.created_at).collect();
-    let decisions = retention::decide(&times, keep, config.zone()?, Utc::now());
-    let (mut stay, mut delete) = (Vec::new(), Vec::new());
-    for (manifest, stays) in listing.manifests.into_iter().zip(decisions) {
-        if stays {
-            stay.push(manifest);
-        } else {
-            delete.push(manifest);
+    let names = storage.files(backup)?.into_iter().map(|f| f.name);
+    decide(backup, names, keep, config.zone()?, Utc::now())
+}
+
+/// Names say everything that is needed. Reading the descriptions would take a request for each.
+fn decide(
+    backup: &str,
+    names: impl Iterator<Item = String>,
+    keep: &retention::Keep,
+    zone: Tz,
+    now: DateTime<Utc>,
+) -> Result<Plan> {
+    // Only our own files. Others in the same folder are left alone.
+    let mut all: BTreeMap<(DateTime<Utc>, String), Vec<String>> = BTreeMap::new();
+    for name in names {
+        if let Some((id, _)) = name.split_once('.')
+            && let Some((_, time)) = catalog::parse_id(id).filter(|(b, _)| *b == backup)
+        {
+            all.entry((time, id.into())).or_default().push(name);
         }
     }
-    let described = |id: &str| listing.files.iter().any(|f| f.name == format!("{id}.json"));
-    let leftovers = listing
-        .files
-        .iter()
-        .filter(|f| {
-            let Some((id, _)) = f.name.split_once('.') else {
-                return false;
-            };
-            // Only our own files, and never one that another Pulih may be writing.
-            catalog::parse_id(id).is_some_and(|(name, time)| {
-                name == backup && Utc::now() - time > TimeDelta::days(2) && !described(id)
-            })
-        })
-        .map(|f| format!("{backup}/{}", f.name))
-        .collect();
-    Ok(Plan {
-        keep: stay,
-        delete,
-        leftovers,
-    })
+    let description = |id: &str| format!("{id}.json");
+    let (complete, rest): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .rev()
+        .partition(|((_, id), files)| files.len() > 1 && files.contains(&description(id)));
+    let times: Vec<DateTime<Utc>> = complete.iter().map(|((time, _), _)| *time).collect();
+    let mut plan = Plan::default();
+    for (((_, id), mut files), stays) in complete
+        .into_iter()
+        .zip(retention::decide(&times, keep, zone, now))
+    {
+        if stays {
+            plan.keep.push(id);
+            continue;
+        }
+        // The description first. Otherwise a failure in between leaves one without a backup.
+        files.sort_by_key(|f| *f != description(&id));
+        plan.files.extend(files);
+        plan.delete.push(id);
+    }
+    // Uploads that never finished. A new one may be from another Pulih that is still working.
+    for ((time, _), files) in rest {
+        if now - time > TimeDelta::days(2) {
+            plan.files.extend(files);
+        }
+    }
+    for file in &mut plan.files {
+        *file = format!("{backup}/{file}");
+    }
+    Ok(plan)
 }
 
 impl Plan {
     pub fn execute(&self, storage: &dyn Storage) -> Result<()> {
-        for manifest in &self.delete {
-            // The description first. Otherwise a failure in between leaves one without a backup.
-            storage.delete(&manifest.manifest_key())?;
-            storage.delete(&manifest.key())?;
-        }
-        for key in &self.leftovers {
-            storage.delete(key)?;
-        }
-        Ok(())
+        self.files.iter().try_for_each(|key| storage.delete(key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn names_are_enough_to_clean_up() {
+        let now = "2026-12-17T12:00:00Z".parse().unwrap();
+        let keep = serde_yaml_ng::from_str("{last: 1}").unwrap();
+        let names = [
+            "a-20261217T020000Z.dump.zst.age",
+            "a-20261217T020000Z.json",
+            "a-20261216T020000Z.dump.zst.age",
+            "a-20261216T020000Z.json",
+            // Never finished: one may still be on its way, the other is not.
+            "a-20261217T110000Z.dump.zst.age.partial",
+            "a-20261210T020000Z.dump.zst.age",
+            // Only a description, which must not count as a backup.
+            "a-20261217T100000Z.json",
+            // Not ours.
+            "b-20200101T020000Z.json",
+            "notes.txt",
+            "a-2020.json",
+        ];
+        let names = names.into_iter().map(String::from);
+        let plan = decide("a", names, &keep, Tz::UTC, now).unwrap();
+        assert_eq!(plan.keep, ["a-20261217T020000Z"]);
+        assert_eq!(plan.delete, ["a-20261216T020000Z"]);
+        assert_eq!(
+            plan.files,
+            [
+                "a/a-20261216T020000Z.json",
+                "a/a-20261216T020000Z.dump.zst.age",
+                "a/a-20261210T020000Z.dump.zst.age",
+            ]
+        );
     }
 }

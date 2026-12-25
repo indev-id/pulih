@@ -117,6 +117,12 @@ impl Storage for Sftp {
         Ok(Box::new(Download::start(session, &self.path(key), offset)?))
     }
 
+    fn text(&self, key: &str) -> Result<String> {
+        let path = self.path(key);
+        self.with(|s| s.read_small(&path))
+            .and_then(|data| Ok(String::from_utf8(data)?))
+    }
+
     fn files(&self, folder: &str) -> Result<Vec<Entry>> {
         let all = self.children(&self.path(folder))?;
         Ok(all
@@ -483,6 +489,31 @@ impl Session {
         }
         self.ask(CLOSE, |p| p.bytes(&handle))?.done()?;
         Ok(all)
+    }
+
+    fn read_small(&mut self, path: &str) -> Result<Vec<u8>> {
+        let reply = self.ask(OPEN, |p| p.bytes(path.as_bytes()).u32(1).u32(0))?;
+        let handle = Self::handle(&reply).with_context(|| format!("cannot read {path}"))?;
+        let mut data = Vec::new();
+        while (data.len() as u64) < super::MAX_TEXT {
+            let offset = data.len() as u64;
+            let reply = self.ask(READ, |p| p.bytes(&handle).u64(offset).u32(CHUNK as u32))?;
+            if reply.kind == DATA {
+                let piece = reply.fields().bytes()?;
+                data.extend(piece);
+                // Asking once more for the end would cost another round trip.
+                if piece.len() < CHUNK {
+                    break;
+                }
+                continue;
+            }
+            match reply.status()? {
+                (EOF, _) => break,
+                (_, message) => bail!("cannot read {path}: {message}"),
+            }
+        }
+        self.ask(CLOSE, |p| p.bytes(&handle))?.done()?;
+        Ok(data)
     }
 
     fn upload(&mut self, file: &Path, path: &str) -> Result<()> {

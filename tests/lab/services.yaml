@@ -1,0 +1,37 @@
+server: lab
+encryption: { recipients_file: pulih.pub, key_file: pulih.key }
+storage: { disk: { type: local, path: backups } }
+defaults: { retries: 0, timeout: 5m }
+
+backups:
+  click:
+    source: { type: clickhouse, url: "http://default:p%40ss%3Aw%2Frd@clickhouse:8123/shop" }
+  click-all:
+    source: { type: clickhouse, url: "http://default:p%40ss%3Aw%2Frd@clickhouse:8123" }
+  elastic:
+    source: { type: elasticsearch, url: "http://elastic:secret@elasticsearch:9200" }
+  open:
+    source: { type: opensearch, url: "http://opensearch:9200", indices: ["ord*"] }
+  typesense:
+    source: { type: typesense, url: "http://typesense:8108", api_key: ts-secret }
+  typesense-books:
+    source: { type: typesense, url: "http://typesense:8108", api_key: ts-secret, collections: ["boo*"] }
+  typesense29:
+    source: { type: typesense, url: "http://typesense29:8108", api_key: ts-secret }
+  algolia:
+    source: { type: algolia, app_id: LAB123, api_key: secret-key, url: "http://algolia:8000" }
+  algolia-shop:
+    source: { type: algolia, app_id: LAB123, api_key: secret-key, url: "http://algolia:8000", indices: [shop] }
+  etcd:
+    source:
+      type: etcd
+      url: https://etcd:2379
+      ca_file: /certs/ca.crt
+      cert_file: /certs/client.crt
+      key_file: /certs/client.key
+  consul:
+    source: { type: consul, url: "http://consul:8500", token: 00000000-0000-0000-0000-000000000001 }
+  vault:
+    source: { type: vault, url: "http://vault:8200", token: "${file:/work/token}" }
+  rabbit:
+    source: { type: rabbitmq, url: "http://me:p%40ss@rabbitmq:15672" }

@@ -32,7 +32,7 @@ backups: {}
 #  shop-db:
 #    group: shop                  # what it belongs to
 #    source:
-#      type: postgres             # or mysql, mongodb, redis, sqlite, files, s3, command
+#      type: postgres             # or mysql, mongodb, redis, files, s3 and more
 #      url: ${SHOP_DATABASE_URL}
 #  shop-uploads:
 #    group: shop

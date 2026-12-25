@@ -16,14 +16,18 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::Duration;
 use url::Url;
 
 /// How long a signed request may be used. Only its start counts, not how long it takes.
 const SIGNED: Duration = Duration::from_secs(15 * 60);
 /// Files above this go in parts.
-const PART: u64 = 16 << 20;
+const PART: u64 = 8 << 20;
 const MAX_PARTS: u64 = 10_000;
+/// Parts on the way at the same time, as long as they stay below this much memory.
+const TOGETHER: u64 = 4;
+const MEMORY: u64 = 64 << 20;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,6 +50,14 @@ pub struct Config {
     pub object_lock_days: Option<u32>,
     /// Only for storage, such as `STANDARD_IA`.
     pub storage_class: Option<String>,
+    /// Only for a source: several prefixes instead of `prefix`.
+    #[serde(default)]
+    pub prefixes: Vec<String>,
+    /// Only for a source: patterns of keys to leave out, such as `*.tmp` or `cache/**`.
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    /// Only for a source: only objects changed in this time, such as `30d`.
+    pub newer_than: Option<String>,
 }
 
 impl Config {
@@ -56,9 +68,16 @@ impl Config {
         if let Some(endpoint) = &self.endpoint {
             http::check_url(endpoint).context("endpoint")?;
         }
-        if self.prefix.starts_with('/') {
-            bail!("prefix must not start with /");
+        if self.prefix.starts_with('/') || self.prefixes.iter().any(|p| p.starts_with('/')) {
+            bail!("a prefix must not start with /");
         }
+        if !self.prefix.is_empty() && !self.prefixes.is_empty() {
+            bail!("use either prefix or prefixes");
+        }
+        if let Some(time) = &self.newer_than {
+            crate::text::duration(time).context("newer_than")?;
+        }
+        crate::source::exclusions(&self.exclude)?;
         self.bucket().map(drop)
     }
 
@@ -94,6 +113,8 @@ impl Config {
 pub struct Object {
     pub key: String,
     pub size: u64,
+    /// `None` when the server didn't say.
+    pub modified: Option<DateTime<Utc>>,
 }
 
 pub struct S3 {
@@ -186,6 +207,10 @@ impl S3 {
                 .map(|o| Object {
                     key: o.key,
                     size: o.size.unwrap_or(0),
+                    modified: o
+                        .last_modified
+                        .and_then(|t| DateTime::parse_from_rfc3339(&t).ok())
+                        .map(|t| t.with_timezone(&Utc)),
                 })
                 .collect();
             page(objects)
@@ -242,7 +267,7 @@ impl S3 {
         success(request.send(data))
     }
 
-    /// Uploads `size` bytes. Only one part at a time is in memory.
+    /// Uploads `size` bytes. Only a few parts at a time are in memory.
     pub fn upload(
         &self,
         key: &str,
@@ -279,7 +304,8 @@ impl S3 {
         let upload = CreateMultipartUpload::parse_response(&text)
             .map_err(|e| anyhow!("cannot start the upload: {e}"))?;
 
-        let result = self.parts(key, upload.upload_id(), size, &mut next);
+        let together = usize::try_from((MEMORY / part).clamp(1, TOGETHER))?;
+        let result = self.parts(key, upload.upload_id(), size, together, &mut next);
         if result.is_err() {
             // Unfinished parts cost money.
             let url = self
@@ -296,27 +322,44 @@ impl S3 {
         key: &str,
         upload: &str,
         size: u64,
+        together: usize,
         next: &mut dyn FnMut(u64) -> Result<Vec<u8>>,
     ) -> Result<()> {
-        let mut etags = Vec::new();
+        let send = |number: u16, data: &[u8]| {
+            retry(3, || {
+                let credentials = self.credentials()?;
+                let action = self
+                    .bucket
+                    .upload_part(Some(&credentials), key, number, upload);
+                let response = self.send(action, &[], data)?;
+                let etag = response.headers().get("etag").and_then(|e| e.to_str().ok());
+                Ok(etag.context("the server sent no ETag")?.to_string())
+            })
+        };
+        let mut etags: Vec<String> = Vec::new();
         let mut left = size;
         while left > 0 {
             if crate::stop::stopped() {
                 bail!("stopped");
             }
-            let data = next(left)?;
-            let number = u16::try_from(etags.len() + 1)?;
-            let etag = retry(3, || {
-                let credentials = self.credentials()?;
-                let action = self
-                    .bucket
-                    .upload_part(Some(&credentials), key, number, upload);
-                let response = self.send(action, &[], &data)?;
-                let etag = response.headers().get("etag").and_then(|e| e.to_str().ok());
-                Ok(etag.context("the server sent no ETag")?.to_string())
+            let mut group = Vec::new();
+            while left > 0 && group.len() < together {
+                let number = u16::try_from(etags.len() + group.len() + 1)?;
+                let data = next(left)?;
+                left -= data.len() as u64;
+                group.push((number, data));
+            }
+            let sent = thread::scope(|scope| {
+                let tasks: Vec<_> = group
+                    .iter()
+                    .map(|(number, data)| scope.spawn(|| send(*number, data)))
+                    .collect();
+                tasks
+                    .into_iter()
+                    .map(|t| t.join().unwrap_or_else(|_| bail!("an upload failed")))
+                    .collect::<Result<Vec<_>>>()
             })?;
-            etags.push(etag);
-            left -= data.len() as u64;
+            etags.extend(sent);
         }
         let credentials = self.credentials()?;
         let action = self.bucket.complete_multipart_upload(
@@ -411,11 +454,24 @@ impl Storage for S3 {
     }
 
     fn link(&self, key: &str, valid: Duration) -> Option<Result<String>> {
-        Some(self.credentials().map(|credentials| {
+        let sign = || -> Result<String> {
+            let credentials = self.credentials()?;
+            let session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+            // A link ends together with the keys that signed it.
+            if let Some(end) = session.as_ref().and_then(|s| s.expires)
+                && Utc::now() + valid > end
+            {
+                let left = (end - Utc::now()).num_minutes().max(0);
+                bail!(
+                    "the keys of this role only work for {left} more minutes, and so would the \
+                     link. Use a shorter --expires, or --serve"
+                );
+            }
             let key = self.full(key);
             let action = self.bucket.get_object(Some(&credentials), &key);
-            action.sign(valid).to_string()
-        }))
+            Ok(action.sign(valid).to_string())
+        };
+        Some(sign())
     }
 
     fn describe(&self, key: &str) -> String {
@@ -600,11 +656,21 @@ mod credentials {
 
 /// Whether two addresses are the same bucket and folder, so that a bucket is not copied into
 /// itself.
-pub fn overlaps(a: &Config, b: &Config) -> bool {
+pub fn overlaps(source: &Config, storage: &Config) -> bool {
     let place = |c: &Config| c.endpoint.as_deref().and_then(|e| Url::parse(e).ok());
-    let inside = |outer: &str, inner: &str| {
-        let outer = outer.trim_end_matches('/');
-        outer.is_empty() || inner == outer || inner.starts_with(&format!("{outer}/"))
+    // Backups are stored under this, and a source takes every key that starts with its prefix.
+    let stored = match storage.prefix.trim_end_matches('/') {
+        "" => String::new(),
+        prefix => format!("{prefix}/"),
     };
-    a.bucket == b.bucket && place(a) == place(b) && inside(&a.prefix, &b.prefix)
+    let prefixes = if source.prefixes.is_empty() {
+        std::slice::from_ref(&source.prefix)
+    } else {
+        &source.prefixes[..]
+    };
+    source.bucket == storage.bucket
+        && place(source) == place(storage)
+        && prefixes
+            .iter()
+            .any(|p| stored.starts_with(p.as_str()) || p.starts_with(&stored))
 }

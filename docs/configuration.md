@@ -13,9 +13,12 @@ Don't write passwords into the file. Any value can contain:
 
 | Write | To get |
 | --- | --- |
-| `${NAME}` | An environment variable. Pulih doesn't start when it is missing |
+| `${NAME}` | An environment variable, or else a [systemd credential](security.md#credentials) of that name. Pulih doesn't start when it is missing |
 | `${NAME:-default}` | The same, with a default |
 | `${file:/run/secrets/db}` | The content of a file, such as a Docker or Kubernetes secret |
+
+Give Pulih a database user that can only read. [Keeping passwords safe](security.md#credentials)
+explains this and more.
 
 In a URL, special characters in a password must be encoded: `@` is `%40`, `:` is `%3A`, `/` is `%2F`.
 
@@ -38,6 +41,27 @@ backups:
     source: {type: redis, url: "rediss://:secret@redis:6379"}
   app:
     source: {type: sqlite, path: /srv/app/app.db}
+  stats:
+    source: {type: clickhouse, url: "https://me:secret@clickhouse:8443/stats"}
+  search:
+    source: {type: elasticsearch, url: "https://me:secret@search:9200", indices: ["shop-*"]}
+  typesense:
+    source: {type: typesense, url: "http://typesense:8108", api_key: "${TYPESENSE_API_KEY}"}
+  algolia:
+    source: {type: algolia, app_id: ABC123XYZ, api_key: "${ALGOLIA_API_KEY}", indices: ["shop*"]}
+  kubernetes:
+    source:
+      type: etcd
+      url: https://127.0.0.1:2379
+      ca_file: /etc/kubernetes/pki/etcd/ca.crt
+      cert_file: /etc/kubernetes/pki/etcd/healthcheck-client.crt
+      key_file: /etc/kubernetes/pki/etcd/healthcheck-client.key
+  secrets:
+    source: {type: vault, url: "https://vault:8200", token: "${VAULT_TOKEN}"}
+  services:
+    source: {type: consul, url: "https://consul:8501", token: "${CONSUL_TOKEN}"}
+  queues:
+    source: {type: rabbitmq, url: "https://admin:secret@rabbitmq:15671"}
   uploads:
     source: {type: files, paths: [/srv/uploads], exclude: ["*.tmp", "**/node_modules"]}
   photos:
@@ -51,7 +75,15 @@ backups:
 | `mongodb` | `mongo` | One database, or all when the URL names none | `mongodump`, `mongorestore` |
 | `redis` | `valkey` | Every database of the server | Nothing. The user needs the right to `SYNC` |
 | `sqlite` | | One file, also while it is in use | Nothing |
-| `files` | `folder`, `snapshot` | Files and folders with their permissions and links | Nothing |
+| `clickhouse` | | One database, or all when the URL names none: tables, views and dictionaries | Nothing. The HTTP port, not the native one |
+| `elasticsearch` | `opensearch` | Indices with settings, mappings, aliases and documents. All, or those in `indices` | Nothing. A login, or `api_key` |
+| `typesense` | | Collections with schema and documents, and their aliases, synonyms, curations, stopwords and presets. All, or those in `collections` | Nothing. An `api_key` |
+| `algolia` | | Indices with records, settings, synonyms and rules. Replicas of the chosen ones too. All, or those in `indices` | Nothing. An `api_key`, see below |
+| `etcd` | | Everything, such as the state of Kubernetes | Nothing |
+| `consul` | | Everything: keys, services, rules | Nothing. A `token` with management rights |
+| `vault` | `openbao` | Everything, still sealed. Only with the raft storage | Nothing. A `token` that may read `sys/storage/raft/snapshot` |
+| `rabbitmq` | | Users, queues, exchanges and policies, but **no messages** | Nothing. The management plugin, and an administrator |
+| `files` | `folder`, `snapshot` | Files and folders with their permissions, links, ACLs and attributes. `one_filesystem: true` leaves out what is mounted inside | Nothing |
 | `s3` | | Every object with its content type and metadata | Nothing. The same settings as [S3 storage](#s3) |
 | `command` | | What a program prints | That program |
 
@@ -80,11 +112,60 @@ backups:
 - Files are read one after the other. If programs change them meanwhile, take a snapshot in a
   [hook](#hooks).
 - Every backup of a bucket is complete, so a large one costs time and traffic.
+- ClickHouse and Elasticsearch are read table after table, and index after index. What changes
+  meanwhile may be in one and not in the other. For many terabytes, use their own backups to S3.
+- Elasticsearch: data streams, templates and users aren't saved. You get a warning about data streams.
+- Search indices are often built from your database. A backup still helps when building them again
+  takes hours, or when they hold what the database doesn't, such as synonyms and rules.
+- Typesense: API keys and analytics rules aren't saved, because Typesense doesn't show keys again.
+  With `collections`, only the synonym and curation sets that those collections use are saved, and
+  all stopwords and presets, because any search may use them. Collections that reference others
+  are restored after them.
+- Algolia: for backups, a key with only `listIndexes`, `browse` and `settings` is enough. A restore
+  needs the admin key. Give it only then, for example `ALGOLIA_API_KEY=… pulih restore algolia`.
+  Algolia shows attributes in `unretrievableAttributes` only to the admin key. If an index has them,
+  back it up with the admin key, or they are missing from the backup. Pulih warns about this.
+  Records count as operations in your plan, both when they are read and when they are restored.
+- All that are reached over `https://` take a `ca_file`, if their certificate isn't a public one.
+
+### Part of a bucket
+
+A big bucket takes long to copy every night. Choose what matters:
+
+```yaml
+storage:
+  disk: {type: local, path: backups}
+
+backups:
+  invoices:
+    source:
+      type: s3
+      bucket: shop-files
+      prefixes: [invoices/, contracts/]    # only these folders
+      exclude: ["*.tmp", "cache/**"]       # and not these
+  photos-recent:
+    schedule: "0 2 * * *"                  # every night, small
+    source: {type: s3, bucket: photos, newer_than: 7d}
+  photos-all:
+    schedule: "0 3 1 * *"                  # once a month, everything
+    source: {type: s3, bucket: photos}
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `prefixes` | Only keys that start with one of these. Instead of `prefix`. Pulih lists only these parts, so the rest of the bucket costs nothing |
+| `exclude` | Keys to leave out. `*.tmp` means at any depth, a pattern with a slash means from the start of the key |
+| `newer_than` | Only objects changed in this time, such as `7d`, `12w` or `52w` |
+
+With `newer_than`, older objects are in no backup, and `pulih check` reminds you of that. That is
+fine when you chose it, for example because the whole bucket is too big to keep twice. If you want
+everything safe, add a complete backup less often, like `photos-all` above. Each backup can be
+restored on its own, and a restore leaves objects that aren't in it alone.
 
 ### Any command
 
-For everything else, such as etcd, LDAP or a hosted service. `restore` gets the backup on its
-standard input.
+For everything else, such as LDAP, files on another server, or a hosted service. `restore` gets the
+backup on its standard input.
 
 ```yaml
 storage:
@@ -97,7 +178,16 @@ backups:
       run: [slapcat, -n, "1"]
       restore: [slapadd, -n, "1"]
       extension: ldif
+  other-server:
+    source:
+      type: command
+      run: [ssh, web-2, "tar -C /srv -c uploads"]
+      extension: tar
 ```
+
+**A whole server:** see [its own page](server.md).
+
+**Docker volumes:** mount them into the container of Pulih, read-only, and save them as `files`.
 
 ## Storage
 
@@ -218,17 +308,55 @@ backups:
 
 ## Notifications
 
-By default, a channel hears about every backup, good or bad. `on: [failure]` is quieter. Test all of
-them with `pulih test-notify`.
+Every message starts with "Pulih:". `on` says what a channel hears about:
+
+| `on` | When | Default |
+| --- | --- | --- |
+| `success` | After each backup that worked | On |
+| `failure` | When a backup fails, isn't stored everywhere, or a check finds it broken | On |
+| `report` | Once a day, how every backup went in the last 24 hours | Off |
+
+Many backups a day can make a busy channel. `on: [failure, report]` is quieter: one report a day,
+and a message at once only when something is wrong. The report comes at 18:00 in your `timezone`;
+`report_schedule` changes that. `pulih report` shows it now, and `pulih report --send` sends it.
+In Slack and email, the report is a table: status, backup, server, where the last backup is
+stored, how many of the tries in 24 hours made one, when the last one was, and why one failed.
+
+A backup can have a `note`, shown in its messages, such as who owns it or where its runbook is. It
+is plain text, so `@name` doesn't call anybody.
+
+In Slack, a failure calls the whole channel with `@channel`, so it isn't missed among quiet
+messages. So does a daily report with a failure in it. Successes and reports where all went well
+call nobody. `mention` changes who is called:
+
+| `mention` | Who is called |
+| --- | --- |
+| `channel` | Everyone in the channel. The default |
+| `here` | Only those online now |
+| `U012ABCDEF` | One person, by their Slack member ID |
+| `S012ABCDEF` | A user group, such as an on-call group |
+| `none` | Nobody |
+
+A member ID is in the person's Slack profile, under ⋮ → Copy member ID.
+
+Test every channel with `pulih test-notify`.
 
 ```yaml
 storage:
   disk: {type: local, path: backups}
 
+backups:
+  shop:
+    source: {type: postgres, url: "${SHOP_DATABASE_URL}"}
+    note: "Owner: Dina. Runbook: https://wiki.example.com/shop-restore"
+
+report_schedule: "0 8 * * *"   # each morning instead
+
 notifications:
   - type: slack
     webhook_url: ${SLACK_WEBHOOK_URL}
-    on: [failure]
+    on: [failure, report]
+    mention: here       # instead of @channel
   - type: discord
     webhook_url: ${DISCORD_WEBHOOK_URL}
   - type: telegram
@@ -247,8 +375,11 @@ notifications:
 ping_url: https://hc-ping.com/your-id
 ```
 
-A webhook gets JSON with `event` (`success` or `failure`), `title`, `server`, `backup`, `group`,
-`tags`, `error`, `warnings` and `run`.
+A webhook gets JSON with `event` (`success`, `failure` or `report`), `title`, `server`, `backup`,
+`group`, `tags`, `error`, `warnings`, `note` and `run`. A report has `report` instead: for each
+backup `backup`, `group`, `made`, `tries`, `failed`, `size`, `last_problem`, `last_backup` and
+`stored_in`. A channel with `groups` sees
+only those backups in it.
 
 **If Pulih itself stops, it can't tell you.** Set `ping_url` to an uptime service such as
 healthchecks.io. It is requested every minute while `pulih watch` works.
@@ -296,6 +427,7 @@ defaults:
 | `work_dir` | A backup waits here, encrypted, until it is uploaded. Needs space for the largest one | Inside `data_dir` |
 | `parallel` | Backups at the same time | 1 |
 | `verify_schedule` | When to download the newest backups and check them | Never |
+| `report_schedule` | When the daily report goes to channels with `report` in `on` | `0 18 * * *` |
 | `timeout` | A backup that takes longer is stopped | `6h` |
 | `retries` | How often a failed backup or upload is tried again | 2 |
 | `compression` | 1 is fast, 19 is small | 3 |

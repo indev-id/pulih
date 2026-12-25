@@ -1,7 +1,7 @@
 //! Where backups are kept. Every place has the same few operations, on keys such as
 //! `shop-db/shop-db-20261217T020000Z.dump.zst.age`.
 
-mod local;
+pub mod local;
 pub mod s3;
 mod sftp;
 
@@ -11,6 +11,9 @@ use serde::Deserialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The storage is not trusted, so it cannot fill the memory.
+const MAX_TEXT: u64 = 1 << 20;
 
 pub struct Entry {
     pub name: String,
@@ -22,6 +25,14 @@ pub trait Storage: Send + Sync {
     fn put(&self, key: &str, file: &Path) -> Result<()>;
     /// Reads from `offset` to the end.
     fn read(&self, key: &str, offset: u64) -> Result<Box<dyn Read + Send>>;
+    /// A small text file. It must not need a new connection for each.
+    fn text(&self, key: &str) -> Result<String> {
+        let mut text = String::new();
+        self.read(key, 0)?
+            .take(MAX_TEXT)
+            .read_to_string(&mut text)?;
+        Ok(text)
+    }
     /// The files directly inside a folder. A missing folder is empty.
     fn files(&self, folder: &str) -> Result<Vec<Entry>>;
     /// The names of the folders at the top.
@@ -69,7 +80,12 @@ impl Destination {
     pub fn check(&self) -> Result<()> {
         match self {
             Self::Local(_) => Ok(()),
-            Self::S3(c) => c.check(),
+            Self::S3(c) => {
+                if !c.prefixes.is_empty() || !c.exclude.is_empty() || c.newer_than.is_some() {
+                    anyhow::bail!("prefixes, exclude and newer_than belong to a backup's `source`");
+                }
+                c.check()
+            }
             Self::Sftp(c) => c.check(),
         }
     }
