@@ -1,0 +1,47 @@
+name: Bug
+description: Something doesn't work
+labels: [bug, needs triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us. **Issues are public:** remove addresses, host names, user names, passwords and webhook addresses first. Never paste your `pulih.key`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      description: The command you ran, and what is special about the data, if you know.
+    validations: { required: true }
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Often useful are `pulih check` and `pulih status`.
+      render: text
+  - type: textarea
+    id: config
+    attributes:
+      label: The part of pulih.yaml that matters
+      render: yaml
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From `pulih --version`, and the commit if you built it yourself
+    validations: { required: true }
+  - type: input
+    id: server
+    attributes:
+      label: Database or storage, with its version
+      placeholder: PostgreSQL 17, Cloudflare R2
+  - type: dropdown
+    id: system
+    attributes:
+      label: Where does Pulih run?
+      options: [Docker, Kubernetes, Linux with systemd, macOS, Something else]
+    validations: { required: true }

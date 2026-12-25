@@ -17,6 +17,8 @@ use std::time::Duration;
 pub const SYSTEM_CONFIG: &str = "/etc/pulih/pulih.yaml";
 /// Every night at two.
 const DEFAULT_SCHEDULE: &str = "0 2 * * *";
+/// Every evening at six, after a working day.
+const DEFAULT_REPORT: &str = "0 18 * * *";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -40,6 +42,8 @@ pub struct Config {
     pub verify_schedule: Option<String>,
     /// Requested every minute while `pulih watch` works, so an uptime service sees when it stops.
     pub ping_url: Option<String>,
+    /// When the daily report goes to the channels that have `report` in `on`.
+    pub report_schedule: String,
 }
 
 impl Default for Config {
@@ -58,6 +62,7 @@ impl Default for Config {
             parallel: 1,
             verify_schedule: None,
             ping_url: None,
+            report_schedule: DEFAULT_REPORT.into(),
         }
     }
 }
@@ -160,6 +165,8 @@ pub struct Backup {
     pub before: Option<Vec<String>>,
     /// Runs afterwards, also when the backup failed.
     pub after: Option<Vec<String>>,
+    /// Shown in its notifications, such as who to ask or where the runbook is.
+    pub note: Option<String>,
 }
 
 /// A cron expression with its time zone.
@@ -208,7 +215,14 @@ impl Config {
 
     /// Relative paths in the file start at `folder`.
     pub fn parse(text: &str, folder: &Path) -> Result<Self> {
-        Self::parse_with(text, folder, &|name| std::env::var(name).ok())
+        let credentials = std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from);
+        Self::parse_with(text, folder, &|name| {
+            secret(
+                name,
+                &|name| std::env::var(name).ok(),
+                credentials.as_deref(),
+            )
+        })
     }
 
     pub fn parse_with(
@@ -223,7 +237,7 @@ impl Config {
             missing.sort();
             missing.dedup();
             bail!(
-                "these environment variables are not set: {}",
+                "these environment variables are not set, and are no systemd credentials: {}",
                 missing.join(", ")
             );
         }
@@ -261,6 +275,7 @@ impl Config {
         if let Some(url) = &self.ping_url {
             crate::http::check_url(url).context("ping_url")?;
         }
+        Schedule::parse(&self.report_schedule, self.zone()?).context("report_schedule")?;
         for (name, destination) in &self.storage {
             check_name(name)
                 .and_then(|()| destination.check())
@@ -356,6 +371,10 @@ impl Config {
         }
     }
 
+    pub fn report_schedule(&self) -> Result<Schedule> {
+        Schedule::parse(&self.report_schedule, self.zone()?)
+    }
+
     pub fn verify_schedule(&self) -> Result<Option<Schedule>> {
         let zone = self.zone()?;
         self.verify_schedule
@@ -415,6 +434,27 @@ pub fn hostname() -> String {
         .nodename()
         .to_string_lossy()
         .into_owned()
+}
+
+/// A `${NAME}`: from the environment, or else from the credentials that systemd gives the service
+/// (`LoadCredentialEncrypted=`). Those can be locked to the machine, so a copy of the file is
+/// useless elsewhere.
+fn secret(
+    name: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+    credentials: Option<&Path>,
+) -> Option<String> {
+    if let Some(value) = env(name).filter(|v| !v.is_empty()) {
+        return Some(value);
+    }
+    // A name never leads out of the folder.
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let file = credentials?.join(name);
+    if !plain {
+        return None;
+    }
+    let content = std::fs::read_to_string(file).ok()?;
+    Some(content.trim_end_matches(['\r', '\n']).to_string())
 }
 
 /// Replaces `${NAME}`, `${NAME:-default}` and `${file:/path}` in all texts. This happens after
@@ -539,7 +579,22 @@ backups:
         let c = parse("server: x ${PW} ${NO:-y}").unwrap();
         assert_eq!(c.server, "x a: {b}\" y");
         let text = error("server: ${NO} ${ALSO}");
-        assert!(text.contains("not set: ALSO, NO"), "{text}");
+        assert!(text.contains("credentials: ALSO, NO"), "{text}");
+    }
+
+    #[test]
+    fn systemd_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("DB_URL"), "postgres://x\n").unwrap();
+        std::fs::write(dir.path().join("OTHER"), "no").unwrap();
+        let env = |name: &str| (name == "OTHER").then(|| "from env".to_string());
+        let get = |name| secret(name, &env, Some(dir.path()));
+        assert_eq!(get("DB_URL").as_deref(), Some("postgres://x"));
+        // The environment comes first.
+        assert_eq!(get("OTHER").as_deref(), Some("from env"));
+        assert_eq!(get("NONE"), None);
+        assert_eq!(get("../DB_URL"), None);
+        assert_eq!(secret("DB_URL", &env, None), None);
     }
 
     #[test]

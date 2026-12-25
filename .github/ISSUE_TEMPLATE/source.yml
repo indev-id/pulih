@@ -1,0 +1,23 @@
+name: New source or storage
+description: Something Pulih should be able to back up, or a place to store backups
+labels: [source, needs triage]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: What is it?
+      placeholder: Microsoft SQL Server
+    validations: { required: true }
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you back it up and restore it today?
+      description: The commands help us most. Maybe it already works with [any command](https://github.com/indev-id/pulih/blob/main/docs/configuration.md#any-command).
+    validations: { required: true }
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you like to help?
+      options:
+        - label: I can test it with my data
+        - label: I'd like to build it, with some guidance

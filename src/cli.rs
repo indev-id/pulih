@@ -179,6 +179,12 @@ enum Command {
     },
     /// Send a test message to every channel
     TestNotify,
+    /// Show how every backup went in the last 24 hours, as the daily report says it
+    Report {
+        /// Also send it to the channels that have `report` in `on`
+        #[arg(long)]
+        send: bool,
+    },
     /// Exit with 0 while `pulih watch` works, for Docker and Kubernetes
     #[command(hide = true)]
     Health,
@@ -333,6 +339,30 @@ fn run(cli: Cli) -> Result<Result<(), Unhealthy>> {
                         println!("{}: {e:#}", channel.name());
                     }
                 }
+            }
+        }
+        Command::Report { send } => {
+            let (config, _) = load()?;
+            let state = State::open(&config.data_dir)?;
+            let notice = Notice::of_day(
+                &config,
+                &state,
+                chrono::Utc::now() - chrono::TimeDelta::hours(24),
+            )?;
+            print!("{}", notice.text());
+            if send {
+                if !config
+                    .notifications
+                    .iter()
+                    .any(|c| c.hears(crate::notify::Event::Report))
+                {
+                    bail!("no channel has `report` in `on`");
+                }
+                let problems = crate::notify::send(&config, &notice);
+                for problem in &problems {
+                    println!("{problem}");
+                }
+                healthy = problems.is_empty();
             }
         }
         Command::Health => {
@@ -619,12 +649,21 @@ fn restore(config: &Config, which: &Which, key: &Key, options: &Options, yes: bo
     let target = restore::target(config, &found, options.to)?;
     let m = &found.manifest;
     let made = m.created_at.with_timezone(&config.zone()?);
-    eprintln!("Restore  {} ({}, {})", m.id, m.kind, text::size(m.size));
-    eprintln!("Made     {}", made.format("%Y-%m-%d %H:%M %Z"));
-    eprintln!("From     {}", found.storage_name);
-    eprintln!("To       {}", target.describe());
+    let paint = Paint::stderr();
+    let label = |text| paint.color(Color::Dim, text);
+    let id = paint.color(Color::Bold, &m.id);
+    eprintln!(
+        "{}  {id} ({}, {})",
+        label("Restore"),
+        m.kind,
+        text::size(m.size)
+    );
+    eprintln!("{}     {}", label("Made"), made.format("%Y-%m-%d %H:%M %Z"));
+    eprintln!("{}     {}", label("From"), found.storage_name);
+    eprintln!("{}       {}", label("To"), target.describe());
     if options.overwrite {
-        eprintln!("\nThis replaces what is there now.");
+        let text = "This replaces what is there now.";
+        eprintln!("\n{}", paint.color(Color::Yellow, text));
     }
     if !yes {
         if !io::stdin().is_terminal() {
@@ -638,9 +677,9 @@ fn restore(config: &Config, which: &Which, key: &Key, options: &Options, yes: bo
         }
     }
     for warning in restore::run(config, &found, &keys, &target, options)? {
-        eprintln!("warning: {warning}");
+        eprintln!("{} {warning}", paint.color(Color::Yellow, "warning:"));
     }
-    eprintln!("\nRestored.");
+    eprintln!("\n{}", paint.color(Color::Green, "Restored."));
     Ok(())
 }
 

@@ -1,60 +1,139 @@
+<p align="center">
+  <a href="https://github.com/indev-id/pulih"><img src="assets/brand/banner.png" alt="Pulih by Indev. Lose a server, not your data. From Developer to Developer." width="100%"></a>
+</p>
+
 # Pulih
 
-**Automatic, encrypted backups of your databases, buckets and files. One command brings them back.**
+<p>
+  <a href="https://github.com/indev-id/pulih/actions/workflows/ci.yml"><img src="https://github.com/indev-id/pulih/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/indev-id/pulih/releases"><img src="https://img.shields.io/github/v/release/indev-id/pulih?label=release" alt="Release"></a>
+  <a href="https://hub.docker.com/r/indevid/pulih"><img src="https://img.shields.io/docker/pulls/indevid/pulih?label=docker%20pulls" alt="Docker pulls"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.89%2B-93450a?logo=rust&logoColor=white" alt="Rust 1.89 or newer"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/contributions-welcome-brightgreen" alt="Contributions welcome"></a>
+</p>
 
-*Pulih* is Indonesian for "recovered". It runs on a schedule, stores every backup in as many places
-as you like, and tells you when one fails.
+**Lose a server, not your data.**
 
+*Pulih* is Indonesian for "recovered". It backs up your databases and files every night, encrypts
+them, stores them in as many places as you like, and tells you when something goes wrong. When you
+need one back, it's one command.
+
+<p align="center">
+  <img src="assets/terminal.png" alt="Terminal: pulih status. Four backups in two groups. blog-db, sessions and shop-db are ok. shop-uploads is partial: not stored in nas, because the folder nas does not exist. Is the disk mounted?" width="768">
+</p>
+
+<p align="center"><sub>Real output, wrapped to fit. The NAS wasn't mounted, so one backup has only its copy in S3, and Pulih says so.</sub></p>
+
+- **Encrypted before it leaves**, with a key that your server doesn't even need to have
+- **Several places at once**: S3, a disk or NAS, any server with SSH. If one is down, the others still get it
+- **Hard to lose by accident**: a restore never overwrites data unless you tell it to, and old backups
+  only go after a new one is safe
+- **Light**: one program of 12 MB. Backing up 1.5 GB took 10 MB of memory, or 40 MB when sent to S3
+- **No lock-in**: every backup also opens [without Pulih](docs/restore.md#without-pulih), with the standard tools `age` and `zstd`
+
+## How it works
+
+```mermaid
+flowchart LR
+    data["<b>Your data</b><br/>databases, files<br/>and buckets"]
+    lock["<b>Pulih locks it</b><br/>compressed and<br/>encrypted with your<br/>public key"]
+    store["<b>Your storage</b><br/>S3, disk or NAS,<br/>server with SSH"]
+    unlock["<b>Pulih opens it</b><br/>checked first, with your<br/>private key"]
+    back["<b>Your data<br/>is back</b>"]
+    chat["Slack, Discord, Telegram,<br/>email or webhook"]
+    data -->|"every<br/>night"| lock
+    lock -->|"to all places<br/>at once"| store
+    store ==>|"<b>pulih<br/>restore</b>"| unlock
+    unlock ==> back
+    lock -.->|"worked,<br/>or failed"| chat
 ```
-  GROUP  BACKUP        KIND      STATE      LAST GOOD  SIZE     NEXT    HISTORY
-  shop   shop-db       postgres  ✓ ok       3h ago     814 MB   in 20h  ●●●●●●●●●●
-  shop   shop-uploads  s3        ✗ partial  3h ago     4.0 GB   in 20h  ●●●●●●●●●◐
-  blog   blog-db       mysql     ✗ failed   1d ago     3.5 MB   in 20h  ●●●●●●●●●✗
 
-  ✗ shop-uploads: not stored in server: the folder backups does not exist on the server
-  ✗ blog-db: the server does not answer
+1. **Read.** On a schedule, with each database's own way of making a backup.
+2. **Lock.** Compressed, then encrypted with your *public* key. Only your *private* key opens it, so
+   whoever gets into your storage sees nothing.
+3. **Store.** The same backup goes to every place you listed.
+4. **Clean up.** Old backups are deleted by your rules, and the newest one never is.
+5. **Bring back.** Pulih checks the whole backup first, and only then touches your database.
+
+## What it backs up
+
+| | |
+| --- | --- |
+| **SQL** | PostgreSQL, MySQL, MariaDB, SQLite, ClickHouse |
+| **Documents and search** | MongoDB, Elasticsearch, OpenSearch, Typesense, Algolia |
+| **Cache and queues** | Redis, Valkey, RabbitMQ (its settings, not the messages) |
+| **Infrastructure** | etcd, Consul, Vault, OpenBao |
+| **Files** | Folders, S3 buckets, and even [a whole server](docs/server.md) |
+| **Anything else** | The output of [any command](docs/configuration.md#any-command) |
+
+## Install
+
+### Let an AI do it
+
+Give this to Claude Code or another assistant that can run commands on your server:
+
+```text
+Read https://raw.githubusercontent.com/indev-id/pulih/main/docs/ai-guide.md and set up Pulih on
+this server. Show me every command that changes something before you run it. Never ask me to paste
+a password or key here: tell me which file to put it in.
 ```
 
-- **Backs up** PostgreSQL, MySQL, MariaDB, MongoDB, ClickHouse, Elasticsearch, OpenSearch, Redis,
-  Valkey, SQLite, etcd, Consul, Vault, RabbitMQ, S3 buckets, files and folders, and the output of
-  [any command](docs/configuration.md#any-command)
-- **Stores** in S3 (Amazon, R2, B2, MinIO and others), in a folder or mounted disk, and on any server
-  with SSH. In all of them at once, if you like
-- **Safe**: encrypted before it leaves, with a key that the server doesn't need to have.
-  [All layers](docs/security.md)
-- **Light**: one program of 12 MB. A backup of 1.5 GB used 10 MB of memory, and 40 MB when it went to S3
-- **No lock-in**: every backup also opens with the standard tools
-  [`age` and `zstd`](docs/restore.md#without-pulih)
+[What it is told](docs/ai-guide.md), so you can check it first.
 
-## Start with Docker
+### With Docker
 
-There is no release yet, so build the image first. It contains the database programs too:
+The easiest way, because [indevid/pulih](https://hub.docker.com/r/indevid/pulih) also contains the
+programs of the databases, such as `pg_dump`. Nothing to install: go to
+[your first backup](#your-first-backup).
+
+### Without Docker
+
+Linux and macOS ([read the script](install.sh)). The same command updates Pulih:
 
 ```bash
-docker build -t indevid/pulih https://github.com/indev-id/pulih.git
+curl -fsSL https://raw.githubusercontent.com/indev-id/pulih/main/install.sh | sh
 ```
 
-**1. Create the configuration and a key**, in a new folder:
+Or build it yourself, with [Rust](https://rustup.rs) 1.89 or newer:
+
+```bash
+cargo install --locked --git https://github.com/indev-id/pulih
+```
+
+You also need the programs of your databases, such as `postgresql-client`.
+[Run it as a service](docs/deployment.md#a-server-without-docker).
+
+### On Kubernetes
+
+There is a Helm chart: [step by step](docs/deployment.md#kubernetes).
+
+## Your first backup
+
+This uses Docker. Without it, leave out everything before `pulih`.
+
+**1. Create the configuration and a key**, in a new, empty folder:
 
 ```bash
 docker run --rm -v "$PWD:/etc/pulih" -w /etc/pulih indevid/pulih init
 ```
 
-On Linux, if `id -u` doesn't print 1000, run `sudo chown 1000 .` first.
+<sub>On Linux, if `id -u` doesn't print 1000, run `sudo chown 1000 .` first.</sub>
 
-**Copy `pulih.key` to your password manager now**, as the command tells you. Without it, nobody can
-open the backups.
+> [!IMPORTANT]
+> **Copy `pulih.key` to your password manager now.** It's the only thing that opens your backups, and
+> nobody can reset it. The command shows you how, with 1Password, Vault or by hand.
 
-**2. Say what to back up, and where to**, in `pulih.yaml`:
+**2. Say what to back up, and where to.** This is a complete `pulih.yaml`:
 
 ```yaml
 encryption:
-  recipients_file: pulih.pub
-  key_file: pulih.key
+  recipients_file: pulih.pub    # locks the backups
+  key_file: pulih.key           # opens them
 
 storage:
   offsite:
-    type: s3
+    type: s3                    # Amazon, R2, B2, MinIO and others
     bucket: my-backups
     region: ap-southeast-3
     access_key_id: ${S3_KEY}
@@ -62,7 +141,7 @@ storage:
 
 backups:
   shop-db:
-    group: shop
+    group: shop                 # what it belongs to
     source:
       type: postgres
       url: ${SHOP_DATABASE_URL}
@@ -72,73 +151,95 @@ notifications:
     webhook_url: ${SLACK_WEBHOOK_URL}
 ```
 
-Passwords go into a file `.env` beside it. See [.env.example](.env.example).
+Passwords go into a file called `.env` next to it, like in [.env.example](.env.example).
 
-**3. Start it** with [docker-compose.yml](docker-compose.yml):
+**3. Start it.** Put [docker-compose.yml](docker-compose.yml) into the same folder, then:
 
 ```bash
 docker compose up -d
 ```
 
+**4. Ask whether everything is fine.** This tries every database, storage and key:
+
 ```bash
 docker compose exec pulih pulih check
 ```
+
+**5. Make the first backup.** From now on, there is one every night at two:
 
 ```bash
 docker compose exec pulih pulih backup
 ```
 
-`check` tests every database, storage and key. From now on, a backup is made every night at two.
+## Bring it back
 
-Kubernetes, or a server without Docker? See [deployment](docs/deployment.md).
+Try this today, not on the day you need it. Restore into an empty test database, and nothing else is
+touched:
 
-## Every day
+```bash
+pulih restore shop-db --to "$TEST_DATABASE_URL"
+```
+
+<p align="center">
+  <img src="assets/restore.png" alt="Terminal: pulih restore shop-db --to $TEST_DATABASE_URL. It shows which backup, when it was made, where it comes from and where it goes to, with the password hidden. After typing yes: Restored." width="768">
+</p>
+
+Without `--to`, it goes back to where it came from. If there is already data, Pulih stops, unless you
+add `--overwrite`. [More about restoring](docs/restore.md), also on a new computer.
+
+## Where it can notify you
+
+<img src="assets/channels/slack.svg" alt="" width="18" height="18" align="texttop"> Slack &nbsp;
+<img src="assets/channels/discord.svg" alt="" width="18" height="18" align="texttop"> Discord &nbsp;
+<img src="assets/channels/telegram.svg" alt="" width="18" height="18" align="texttop"> Telegram &nbsp;
+<img src="assets/channels/email.svg" alt="" width="18" height="18" align="texttop"> Email &nbsp;
+<img src="assets/channels/webhook.svg" alt="" width="18" height="18" align="texttop"> [Webhook](docs/configuration.md#notifications)
+
+Choose for each channel whether it hears about everything or only about failures. And if Pulih itself
+stops? Then [an uptime service](docs/configuration.md#notifications) can tell you.
+
+## Commands
 
 | Command | What it does |
 | --- | --- |
-| `pulih status` | How every backup is doing. Exit code 1 when something is wrong |
+| `pulih status` | How is every backup doing? Exit code 1 when something is wrong |
 | `pulih monitor` | The same, live |
-| `pulih list --group shop` | All stored backups of a group |
-| `pulih backup shop-db` | Makes a backup now |
-| `pulih restore shop-db` | Puts the newest backup back |
-| `pulih download shop-db` | Gives you the decrypted file, ready to import |
-| `pulih link shop-db` | Makes a download link that stops working after an hour |
-| `pulih verify` | Downloads the newest backups and checks that they can be opened |
+| `pulih backup shop-db` | Back up now |
+| `pulih list --group shop` | What is stored, and where |
+| `pulih restore shop-db` | Put the newest backup back |
+| `pulih download shop-db` | Get the decrypted file, ready to import |
+| `pulih link shop-db` | Make a download link that expires |
+| `pulih verify` | Download the newest backups and check that they open |
+| `pulih check` | Test the configuration, without making a backup |
 
-## Restore
+The rest is in `pulih help`.
 
-```bash
-pulih restore shop-db
-```
+<details>
+<summary><b>Share a backup</b> with a link</summary>
 
-It downloads the whole backup and checks it before it touches anything. If the target isn't empty, it
-stops, unless you add `--overwrite`. To try a backup without risk, restore it to another database:
-
-```bash
-pulih restore shop-db --to postgres://me@localhost/test
-```
-
-[More about restoring](docs/restore.md), also on a new computer or without Pulih.
-
-## Download links
+<br>
 
 ```bash
 pulih link shop-db --expires 30m
 ```
 
-A backup in S3 gets a link from S3. For all others, Pulih serves the file on your network and prints
-its address, such as `http://192.168.1.20:7677/…`. The link is secret and expires. The file stays
-encrypted, so the other side also needs the key:
+For a backup in S3, you get a link from S3. For all others, Pulih serves the file on your network and
+prints its address, such as `http://192.168.1.20:7677/…`. The file stays encrypted, so your colleague
+also needs the key:
 
 ```bash
 pulih decrypt shop-db-20261217T020000Z.dump.zst.age --key pulih.key
 ```
 
-## How long backups are kept
+</details>
 
-Unless you say otherwise, Pulih keeps the **last 3**, and one for each of the last **7 days**,
-**4 weeks** and **6 months**. That is at most 20 files. Change it for everything, for one storage, or
-for one backup:
+<details>
+<summary><b>How long</b> backups are kept</summary>
+
+<br>
+
+Unless you say otherwise: the **last 3**, and one for each of the last **7 days**, **4 weeks** and
+**6 months**. That is at most 20. Change it for everything, for one storage, or for one backup:
 
 ```yaml
 storage:
@@ -153,19 +254,50 @@ backups:
     source: {type: sqlite, path: ledger.db}
 ```
 
-`pulih prune --dry-run` shows what would be deleted. The newest backup is never deleted.
+`pulih prune --dry-run` shows what would be deleted.
 
-## What it doesn't do
+</details>
 
-- **No incremental backups.** Every run stores everything again. For buckets and folders with
-  hundreds of gigabytes, use restic, or the replication of your S3 provider
-- **No point-in-time recovery.** You can go back to a backup, not to any second. Use pgBackRest or
-  WAL-G next to it if you need that
-- **No bootable copy of a system.** But you can [back up a whole server](docs/server.md) and put it on
-  a new one, or save the image of a volume
+## Is it right for you?
 
-Pulih is at 0.x: commands and configuration can still [change](CHANGELOG.md).
+**Yes, if** you run an app with a few databases and some files, and want them safe every night without
+thinking about it. Each backup is complete and stands on its own, so a restore never depends on an older
+one. That is on purpose: it keeps the day you need it simple.
 
-[Configuration](docs/configuration.md) · [Deployment](docs/deployment.md) ·
-[Restore](docs/restore.md) · [Whole server](docs/server.md) · [Security](docs/security.md) · [Contributing](CONTRIBUTING.md) ·
-[GPL-3.0-or-later](LICENSE)
+For some jobs, another tool fits better, alone or next to Pulih:
+
+| You need | Use |
+| --- | --- |
+| Only the changes saved, for hundreds of gigabytes of files | [restic](https://restic.net) |
+| To go back to any second, not only to the last backup | [pgBackRest](https://pgbackrest.org) for PostgreSQL |
+| An exact copy of a machine that boots by itself | The snapshots of your cloud provider or Proxmox. Pulih can [rebuild a server](docs/server.md) on a fresh install |
+
+Pulih is at 0.x: it works, and [real servers are destroyed and restored](CONTRIBUTING.md#check-your-change)
+for every change, but commands and configuration can still [change](CHANGELOG.md).
+
+## Read more
+
+[Configuration](docs/configuration.md) ·
+[Deployment](docs/deployment.md) ·
+[Restore](docs/restore.md) ·
+[A whole server](docs/server.md) ·
+[Security](docs/security.md) ·
+[Let an AI set it up](docs/ai-guide.md)
+
+## Join in
+
+Found a bug, or missing a database? [Open an issue](https://github.com/indev-id/pulih/issues/new/choose).
+Have a question? [Ask it here](https://github.com/indev-id/pulih/discussions). Want to help? Start with
+[Contributing](CONTRIBUTING.md). Found a security problem? [Report it privately](SECURITY.md).
+
+Pulih is free software under the [GPL-3.0-or-later](LICENSE): use it, change it and share it, also at
+work. If you pass on a changed version, share its source too.
+
+## Made by Indev
+
+<a href="https://indev.id/en"><img src="assets/brand/indev-mark.svg" alt="Indev" width="40"></a>
+
+Made by [Indev](https://indev.id/en), a digital product studio in Indonesia.
+From Developer to Developer. Also try [Ronda](https://github.com/indev-id/ronda), which tells you which
+vulnerabilities your software has, and [awas](https://github.com/indev-id/awas), which tells you when
+your server is attacked.

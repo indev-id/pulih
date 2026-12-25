@@ -247,7 +247,7 @@ pub fn check_content(manifest: &Manifest, size: u64, start: &[u8]) -> Result<()>
         ("sqlite", _) => start.starts_with(b"SQLite format 3\0"),
         ("consul" | "vault", _) => start.starts_with(&[0x1f, 0x8b]),
         ("clickhouse", _) => start.starts_with(b"-- {"),
-        ("elasticsearch" | "rabbitmq", _) => start.starts_with(b"{"),
+        ("elasticsearch" | "rabbitmq" | "typesense" | "algolia", _) => start.starts_with(b"{"),
         ("postgres" | "mysql", _) => !start.contains(&0),
         _ => true,
     };

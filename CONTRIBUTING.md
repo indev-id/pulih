@@ -59,3 +59,8 @@ place in the lab that destroys the data and restores it.
 
 Pulih is under the [GPL-3.0-or-later](LICENSE). By contributing you agree that your work is published
 under it too. You keep your copyright.
+
+## Pictures
+
+`python3 assets/brand/build.py` draws the banner. The terminal pictures are real output, made with
+[Codeshot](https://codeshot.io/terminal): theme Dracula, backdrop Mint, size 13.
