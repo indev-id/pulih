@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Backups can be stored in Google Drive, OneDrive, Dropbox and everything else that rclone knows, with
   the storage `type: rclone`. rclone is in the Docker image, which is about 37 MB larger to
