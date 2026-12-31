@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Backups can be stored in Google Drive, OneDrive, Dropbox and everything else that rclone knows, with
+  the storage `type: rclone`. rclone is in the Docker image, which is about 37 MB larger to
+  download because of it
+- The README lists every source and every destination
+
 ## 0.4.0
 
 - A `${NAME}` that is not in the environment is read from the systemd credentials of the service.

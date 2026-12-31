@@ -194,7 +194,7 @@ impl Attributes {
     }
 }
 
-struct Session {
+pub(super) struct Session {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -330,15 +330,21 @@ impl Session {
         if let Some(file) = &config.known_hosts {
             command.arg(format!("-oUserKnownHostsFile={}", file.display()));
         }
+        command.args(["-s", "--", &config.host, "sftp"]);
+        Self::start(command)
+    }
+
+    /// Runs a program that speaks SFTP over its input and output.
+    pub(super) fn start(mut command: Command) -> Result<Self> {
+        let program = command.get_program().display().to_string();
         let mut child = command
-            .args(["-s", "--", &config.host, "sftp"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| match e.kind() {
-                io::ErrorKind::NotFound => anyhow!("the program `ssh` is not installed here"),
-                _ => anyhow!("cannot start ssh: {e}"),
+                io::ErrorKind::NotFound => anyhow!("the program `{program}` is not installed here"),
+                _ => anyhow!("cannot start {program}: {e}"),
             })?;
         let input = child.stdin.take().context("no input")?;
         let output = BufReader::with_capacity(1 << 16, child.stdout.take().context("no output")?);
@@ -491,7 +497,7 @@ impl Session {
         Ok(all)
     }
 
-    fn read_small(&mut self, path: &str) -> Result<Vec<u8>> {
+    pub(super) fn read_small(&mut self, path: &str) -> Result<Vec<u8>> {
         let reply = self.ask(OPEN, |p| p.bytes(path.as_bytes()).u32(1).u32(0))?;
         let handle = Self::handle(&reply).with_context(|| format!("cannot read {path}"))?;
         let mut data = Vec::new();

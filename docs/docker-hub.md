@@ -2,8 +2,8 @@
 
 **Lose a server, not your data.**
 
-Pulih backs up your databases and files every night, encrypts them, stores them in S3, on a disk or on a
-server with SSH, and tells you when something goes wrong. One command brings them back.
+Pulih backs up your databases and files every night, encrypts them, stores them in S3, on a disk, on a
+server with SSH or in Google Drive, and tells you when something goes wrong. One command brings them back.
 
 ## Start
 

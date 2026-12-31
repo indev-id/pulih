@@ -9,6 +9,7 @@ use crate::stop::Deadline;
 use crate::storage::{Destination, Storage};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -180,6 +181,24 @@ fn warnings(config: &Config, path: &Path) -> Vec<String> {
             ));
         }
     }
+    // Several places can share one file.
+    let logins: BTreeSet<&Path> = config
+        .storage
+        .values()
+        .filter_map(|destination| match destination {
+            Destination::Rclone(c) => c.config_file.as_deref(),
+            _ => None,
+        })
+        .collect();
+    for file in logins {
+        if open(file, 0o004) {
+            all.push(format!(
+                "every user here can read the logins in {}; run chmod 600 {}",
+                file.display(),
+                file.display()
+            ));
+        }
+    }
     all.extend(space(config));
     let mut only_here = Vec::new();
     for (name, backup) in &config.backups {
@@ -259,5 +278,16 @@ mod tests {
         fs::set_permissions(&env, fs::Permissions::from_mode(0o600)).unwrap();
         let all = warnings(&config, &path).join("\n");
         assert!(!all.contains("secrets"), "{all}");
+
+        let text = "storage: {a: {type: rclone, remote: 'g:a', config_file: r.conf}, \
+                    b: {type: rclone, remote: 'g:b', config_file: r.conf}}\nbackups: {}\n";
+        let config = Config::parse(text, dir.path()).unwrap();
+        let logins = dir.path().join("r.conf");
+        fs::write(&logins, "[g]").unwrap();
+        for (mode, count) in [(0o644, 1), (0o600, 0)] {
+            fs::set_permissions(&logins, fs::Permissions::from_mode(mode)).unwrap();
+            let all = warnings(&config, &path).join("\n");
+            assert_eq!(all.matches("the logins in").count(), count, "{all}");
+        }
     }
 }

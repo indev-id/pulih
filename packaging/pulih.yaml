@@ -23,6 +23,9 @@ storage:
   #   host: backup.example.com
   #   user: pulih
   #   path: /srv/backups
+  # drive:
+  #   type: rclone                # Google Drive, OneDrive, Dropbox and others
+  #   remote: "gdrive:backups"    # a name from `rclone config`, and a folder
 
 defaults:
   schedule: "0 2 * * *"           # every night at two

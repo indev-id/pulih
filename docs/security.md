@@ -55,6 +55,7 @@ themselves. Encrypting them with a key on the same server would not stop that. T
 | MongoDB | The built-in role `backup` |
 | Algolia | A key with `listIndexes`, `browse` and `settings`. The admin key only for a restore |
 | S3 storage | Only its bucket. It needs to delete for `keep`, so add [object lock](#object-lock) |
+| Google Drive | The scope `drive.file` in `rclone config`: only files that rclone made, not the rest of your drive |
 
 **2. Let the password work only from the backup server.** In `pg_hba.conf`, for example
 `hostssl all pulih 10.0.0.5/32 scram-sha-256`, or a MariaDB user `'pulih'@'10.0.0.5'` as above. A

@@ -6,7 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -211,6 +211,17 @@ impl Tool {
         Ok(String::from_utf8_lossy(&out).trim().to_string())
     }
 
+    /// Runs it and gives its output as it comes. When it fails, the end is an error.
+    pub fn stream(self) -> Result<Stream> {
+        let mut running = self.start(Stdio::null(), Stdio::piped(), Deadline::none())?;
+        let stdout = running.child.stdout.take().context("no output")?;
+        Ok(Stream {
+            tool: self,
+            stdout,
+            running: Some(running),
+        })
+    }
+
     /// Whether the program can be started at all.
     pub fn exists(program: &str) -> bool {
         Command::new(program)
@@ -220,6 +231,29 @@ impl Tool {
             .stderr(Stdio::null())
             .status()
             .is_ok()
+    }
+}
+
+/// The output of a program that is still running. Dropping it stops the program.
+pub struct Stream {
+    tool: Tool,
+    stdout: ChildStdout,
+    running: Option<Running>,
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.stdout.read(buf)?;
+        if n == 0
+            && !buf.is_empty()
+            && let Some(running) = self.running.take()
+        {
+            let (status, errors) = running.finish().map_err(io::Error::other)?;
+            if !status.success() {
+                return Err(io::Error::other(self.tool.failure(status, &errors)));
+            }
+        }
+        Ok(n)
     }
 }
 
@@ -306,6 +340,18 @@ mod tests {
         assert_eq!(error, "sh failed: no ***");
         let error = Tool::new("no-such-program").text(Deadline::none());
         assert!(error.unwrap_err().to_string().contains("not installed"));
+    }
+
+    #[test]
+    fn a_stream_ends_with_the_failure() {
+        let read = |script: &str| {
+            let mut text = String::new();
+            let result = sh(script).stream().unwrap().read_to_string(&mut text);
+            result.map(|_| text).map_err(|e| e.to_string())
+        };
+        assert_eq!(read("echo hi").unwrap(), "hi\n");
+        let error = read("echo half; echo gone >&2; exit 1").unwrap_err();
+        assert_eq!(error, "sh failed: gone");
     }
 
     #[test]
