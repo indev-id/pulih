@@ -48,10 +48,9 @@ impl Config {
             // Nobody is there to type a password.
             "--ask-password=false",
             "--log-format=",
-            // Pulih itself tries again after a failure. The defaults of rclone take minutes
-            // to notice that a service is down.
+            // Pulih itself tries again after a failure. Within one attempt, rclone still repeats
+            // requests, because Google Drive often refuses the first ones.
             "--retries=1",
-            "--low-level-retries=4",
             "--contimeout=20s",
         ]
         .map(String::from)
@@ -214,14 +213,26 @@ impl Read for Download {
     }
 }
 
-/// The last line of rclone has the reason. The ones before are hints, and the same once more.
+/// The last message of rclone has the reason. The ones before are hints, and the same once more.
 fn short(error: &str) -> String {
-    let line = error.lines().last().unwrap_or_default();
-    let line = line.strip_prefix("rclone failed: ").unwrap_or(line);
-    ["CRITICAL: ", "ERROR : ", "NOTICE: "]
-        .iter()
-        .find_map(|level| line.strip_prefix(level))
-        .map_or_else(|| line.to_string(), |reason| format!("rclone: {reason}"))
+    let message = |line: &str| {
+        let line = line.strip_prefix("rclone failed: ").unwrap_or(line);
+        ["CRITICAL: ", "ERROR : ", "NOTICE: "]
+            .iter()
+            .find_map(|level| line.strip_prefix(level).map(str::to_string))
+    };
+    let last = error.lines().last().unwrap_or_default();
+    let Some(reason) = error.lines().rev().find_map(message) else {
+        return last.to_string();
+    };
+    // Google sends pages of details in between.
+    let end = if last.starts_with(", ") { last } else { "" };
+    let hint = if end.contains("rateLimitExceeded") {
+        ". A client ID of your own helps, see the documentation of Pulih"
+    } else {
+        ""
+    };
+    format!("rclone: {reason}{end}{hint}")
 }
 
 #[cfg(test)]
@@ -278,6 +289,13 @@ mod tests {
         assert_eq!(
             short("rclone failed: CRITICAL: no login"),
             "rclone: no login"
+        );
+        let google = "rclone failed: NOTICE: g: a hint\nCRITICAL: Error 403: Quota exceeded.\n\
+                      Details:\n[\n  {}\n]\n, rateLimitExceeded";
+        let error = short(google);
+        assert!(
+            error.starts_with("rclone: Error 403: Quota exceeded., rateLimitExceeded. A client ID"),
+            "{error}"
         );
         let other = "the program `rclone` is not installed here";
         assert_eq!(short(other), other);
