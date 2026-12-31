@@ -47,7 +47,10 @@ on pulih sh -c 'ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519 && cat ~/.ss
     on ssh sh -c 'cat > /home/store/.ssh/authorized_keys && chown store /home/store/.ssh/authorized_keys'
 refuses "an unknown SSH server" "is not known" pulih list --from server
 on ssh sh -c 'sed "s/^/ssh /" /etc/ssh/ssh_host_ed25519_key.pub' | on pulih sh -c 'cat > ~/.ssh/known_hosts'
-for bucket in backups uploads; do s3 -X PUT "http://s3:9000/$bucket"; done
+for bucket in backups uploads drive; do s3 -X PUT "http://s3:9000/$bucket"; done
+# Any remote of rclone works the same. This one is a bucket, because a drive needs a login.
+on pulih rclone config create lab s3 provider=Other endpoint=http://s3:9000 access_key_id=labkey \
+    secret_access_key=labsecret --config /data/rclone.conf >/dev/null
 
 pg -qc "CREATE DATABASE shop" -c "CREATE ROLE clerk"
 pg -q shop <<'SQL'
@@ -127,14 +130,14 @@ same "15 of 16 backups work" 15 "$(echo "$output" | grep -c ': done')" || echo "
 case "$output" in *wrongsecret*) fail "a password was printed" ;; esac
 same "notifications arrive" 16 "$(compose logs hook | grep -c HOOK)"
 same "status reports the failure" 1 "$(pulih status --json | grep -c '"state": "failed"')"
-same "stored in three places" "cloud, disk, server" "$(pulih list pg | tail -1 | sed 's/.*yes  *//')"
+same "stored in four places" "cloud, disk, drive, server" "$(pulih list pg | tail -1 | sed 's/.*yes  *//')"
 same "the group is kept" 3 "$(pulih list --group shop --json | grep -c '"id"')"
 on pulih sh -c '! grep -rlE "PGDMP|ünï" /backups' || fail "readable data in a backup"
 ok "nothing readable is stored"
 same "nothing is left behind" "" "$(on pulih sh -c 'ls /data/work')"
 # shellcheck disable=SC2046 # one argument for each backup
 pulih verify $(pulih list --json | sed -n 's/.*"id": "\(.*\)",/\1/p') > "$temporary/verify" || fail "$(cat "$temporary/verify")"
-for place in cloud server; do
+for place in cloud server drive; do
     pulih verify pg files --from $place >/dev/null || fail "verify in $place"
     ok "verify in $place"
 done
@@ -152,6 +155,7 @@ pulih restore pg --yes --overwrite 2>>"$temporary/log"; same "postgres, over the
 pg -qc "CREATE DATABASE copy"
 pulih restore pg --yes --from server --to 'postgres://postgres:p%40ss%3Aw%2Frd@postgres/copy' 2>>"$temporary/log"
 same "postgres, from SFTP into another database" "$pg_before" "$(pgsum copy)"
+pulih restore pg --yes --overwrite --from drive 2>>"$temporary/log"; same "postgres, from rclone" "$pg_before" "$(pgsum)"
 pg -qc "DROP DATABASE shop" -c "DROP DATABASE copy" -c "DROP ROLE clerk"
 pulih restore pg-all --yes 2>>"$temporary/log"; same "postgres, all databases and roles" "$pg_before" "$(pgsum)"
 
@@ -197,10 +201,10 @@ same "a bucket, into a folder" 7 "$(on pulih cat /work/bucket/many/7)"
 for key in part/old.txt part/old.skip part/cache/x part/deep/d.txt also/a.txt other/no.txt; do
     echo "$key" | s3 -X PUT --data-binary @- "http://s3:9000/uploads/$key"
 done
-sleep 5
+case "$(pulih check 2>&1)" in *"bucket-recent saves only objects changed in the last 10s"*) ok "check mentions newer_than" ;; *) fail "no note about newer_than" ;; esac
+sleep 12 # longer than newer_than
 for key in part/new.txt part/new.skip; do echo "$key" | s3 -X PUT --data-binary @- "http://s3:9000/uploads/$key"; done
-case "$(pulih check 2>&1)" in *"bucket-recent saves only objects changed in the last 3s"*) ok "check mentions newer_than" ;; *) fail "no note about newer_than" ;; esac
-pulih backup bucket-part bucket-recent 2>>"$temporary/log"
+pulih backup bucket-recent bucket-part 2>>"$temporary/log"
 inside() { pulih restore "$1" --yes --to "/work/$1" 2>>"$temporary/log"; on pulih sh -c "cd /work/$1 && find . -type f | sort | tr '\n' ' '"; }
 same "a bucket, some folders without some patterns" "./also/a.txt ./part/deep/d.txt ./part/new.txt ./part/old.txt " "$(inside bucket-part)"
 same "a bucket, only the newest objects" "./part/new.skip ./part/new.txt " "$(inside bucket-recent)"
@@ -252,7 +256,7 @@ on pulih sh -c 'rm /backups/any/*; cd /work && pulih keygen other >/dev/null'
 refuses "another key" "another one" pulih verify pg --key /work/other.key
 before=$(pulih list pg --json | grep -c '"id"')
 for _ in 1 2 3; do sleep 1; pulih backup pg >/dev/null 2>&1; done
-same "only the last two stay, everywhere" "1 2 2 2" "$before $(for p in disk cloud server; do pulih list pg --from $p --json | grep -c '"id"'; done | xargs)"
+same "only the last two stay, everywhere" "1 2 2 2 2" "$before $(for p in disk cloud server drive; do pulih list pg --from $p --json | grep -c '"id"'; done | xargs)"
 same "no files without a description" "4" "$(on pulih sh -c 'ls /backups/pg | wc -l' | tr -d ' ')"
 on ssh rm -r /home/store/backups
 pulih backup pg > "$temporary/partial" 2>&1 && fail "a missing place must be visible in the exit code"

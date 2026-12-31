@@ -26,7 +26,7 @@ need one back, it's one command.
 <p align="center"><sub>Real output, wrapped to fit. The NAS wasn't mounted, so one backup has only its copy in S3, and Pulih says so.</sub></p>
 
 - **Encrypted before it leaves**, with a key that your server doesn't even need to have
-- **Several places at once**: S3, a disk or NAS, any server with SSH. If one is down, the others still get it
+- **Several places at once**: S3, a disk or NAS, a server with SSH, Google Drive. If one is down, the others still get it
 - **Hard to lose by accident**: a restore never overwrites data unless you tell it to, and old backups
   only go after a new one is safe
 - **Light**: one program of 12 MB. Backing up 1.5 GB took 10 MB of memory, or 40 MB when sent to S3
@@ -38,7 +38,7 @@ need one back, it's one command.
 flowchart LR
     data["<b>Your data</b><br/>databases, files<br/>and buckets"]
     lock["<b>Pulih locks it</b><br/>compressed and<br/>encrypted with your<br/>public key"]
-    store["<b>Your storage</b><br/>S3, disk or NAS,<br/>server with SSH"]
+    store["<b>Your storage</b><br/>S3, disk or NAS, SSH,<br/>Google Drive"]
     unlock["<b>Pulih opens it</b><br/>checked first, with your<br/>private key"]
     back["<b>Your data<br/>is back</b>"]
     chat["Slack, Discord, Telegram,<br/>email or webhook"]
@@ -56,16 +56,39 @@ flowchart LR
 4. **Clean up.** Old backups are deleted by your rules, and the newest one never is.
 5. **Bring back.** Pulih checks the whole backup first, and only then touches your database.
 
-## What it backs up
+## Sources: what it can back up
 
-| | |
-| --- | --- |
-| **SQL** | PostgreSQL, MySQL, MariaDB, SQLite, ClickHouse |
-| **Documents and search** | MongoDB, Elasticsearch, OpenSearch, Typesense, Algolia |
-| **Cache and queues** | Redis, Valkey, RabbitMQ (its settings, not the messages) |
-| **Infrastructure** | etcd, Consul, Vault, OpenBao |
-| **Files** | Folders, S3 buckets, and even [a whole server](docs/server.md) |
-| **Anything else** | The output of [any command](docs/configuration.md#any-command) |
+| Source | `type` | What is saved |
+| --- | --- | --- |
+| **PostgreSQL** | `postgres` | One database, or all with their roles |
+| **MySQL, MariaDB** | `mysql` | One database, or all |
+| **SQLite** | `sqlite` | One file, also while it is in use |
+| **ClickHouse** | `clickhouse` | One database, or all |
+| **MongoDB** | `mongodb` | One database, or all |
+| **Redis, Valkey** | `redis` | The whole server |
+| **Elasticsearch, OpenSearch** | `elasticsearch` | Indices with settings, mappings and documents |
+| **Typesense** | `typesense` | Collections with documents, synonyms and curations |
+| **Algolia** | `algolia` | Indices with records, settings, synonyms and rules |
+| **RabbitMQ** | `rabbitmq` | Users, queues, exchanges and policies, but no messages |
+| **etcd** | `etcd` | Everything, such as the state of Kubernetes |
+| **Consul** | `consul` | Everything: keys, services and rules |
+| **Vault, OpenBao** | `vault` | Everything, still sealed |
+| **Files and folders** | `files` | With permissions and links. Even [a whole server](docs/server.md) |
+| **S3 buckets** | `s3` | Everything, or [only some folders](docs/configuration.md#part-of-a-bucket) |
+| **Anything else** | `command` | The output of [any command](docs/configuration.md#any-command) |
+
+[How to set up each source](docs/configuration.md#sources)
+
+## Destinations: where it can store backups
+
+| Destination | `type` | Good to know |
+| --- | --- | --- |
+| **[S3](docs/configuration.md#s3)** | `s3` | Amazon S3, Cloudflare R2, Backblaze B2, MinIO and others. The only one that can [lock backups](docs/security.md#object-lock), so that nobody can delete them |
+| **[A folder](docs/configuration.md#folder)** | `local` | On this computer, a USB disk, a NAS or a network share |
+| **[Another server](docs/configuration.md#another-server)** | `sftp` | Anything with SSH and SFTP |
+| **[Google Drive, OneDrive, Dropbox](docs/configuration.md#google-drive-onedrive-and-others)** | `rclone` | And dozens more, through [rclone](https://rclone.org). Best as a second place |
+
+Use several at once. Every backup goes to all of them, encrypted, unless you choose others for it.
 
 ## Install
 

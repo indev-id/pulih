@@ -13,9 +13,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/target,id=pulih-target-$TARGETPLATFORM \
     cargo build --release --locked && cp target/release/pulih /pulih
 
-# With the programs that the databases have for their own backups.
+# With the programs that the databases have for their own backups, and rclone for cloud drives.
 FROM alpine:3
-RUN apk add --no-cache ca-certificates-bundle openssh-client-default \
+RUN apk add --no-cache ca-certificates-bundle openssh-client-default rclone \
         postgresql18-client mariadb-client mariadb-connector-c mongodb-tools \
     # Programs for other purposes, about 100 MB.
     && cd /usr/bin && rm bsondump mongoexport mongofiles mongoimport mongostat mongotop \

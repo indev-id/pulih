@@ -2,6 +2,7 @@
 //! `shop-db/shop-db-20261217T020000Z.dump.zst.age`.
 
 pub mod local;
+pub mod rclone;
 pub mod s3;
 mod sftp;
 
@@ -53,6 +54,7 @@ pub enum Destination {
     Local(local::Config),
     S3(s3::Config),
     Sftp(sftp::Config),
+    Rclone(rclone::Config),
 }
 
 impl Destination {
@@ -61,6 +63,7 @@ impl Destination {
             Self::Local(c) => c.keep.as_ref(),
             Self::S3(c) => c.keep.as_ref(),
             Self::Sftp(c) => c.keep.as_ref(),
+            Self::Rclone(c) => c.keep.as_ref(),
         }
     }
 
@@ -74,6 +77,7 @@ impl Destination {
                 .iter_mut()
                 .chain(&mut c.known_hosts)
                 .collect(),
+            Self::Rclone(c) => c.config_file.iter_mut().collect(),
         }
     }
 
@@ -87,6 +91,7 @@ impl Destination {
                 c.check()
             }
             Self::Sftp(c) => c.check(),
+            Self::Rclone(c) => c.check(),
         }
     }
 
@@ -95,6 +100,7 @@ impl Destination {
             Self::Local(c) => Box::new(local::Local::new(c)),
             Self::S3(c) => Box::new(s3::S3::new(c)?),
             Self::Sftp(c) => Box::new(sftp::Sftp::new(c)),
+            Self::Rclone(c) => Box::new(rclone::Rclone::new(c)),
         })
     }
 }

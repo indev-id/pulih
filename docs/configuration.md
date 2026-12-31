@@ -255,6 +255,49 @@ with the real server:
 ssh-keyscan backup.example.com >> known_hosts
 ```
 
+### Google Drive, OneDrive and others
+
+Pulih uses [rclone](https://rclone.org), which knows
+[dozens of services](https://rclone.org/overview/): Google Drive, OneDrive, Dropbox, Box, pCloud,
+WebDAV, SMB and more. It's in the Docker image. Without Docker, [install it](https://rclone.org/install/).
+
+```yaml
+storage:
+  drive:
+    type: rclone
+    remote: "gdrive:backups/pulih"     # name in rclone, then the folder
+    config_file: /data/rclone.conf     # the login that rclone made
+    keep: {daily: 7, weekly: 4}
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `remote` | The name you gave it in `rclone config`, a colon, and a folder. The folder is created |
+| `config_file` | Where rclone keeps the login. Without it, rclone looks in its usual place |
+
+**Sign in once.** Give the remote a name such as `gdrive`, and choose your service:
+
+```bash
+docker compose run --rm --entrypoint rclone pulih config --config /data/rclone.conf
+```
+
+A server has no browser, so answer `n` when rclone asks to use one. It then shows a command to run on
+your own computer. Without Docker, run `rclone config` as the user that runs Pulih. Keep the file in
+the data folder, because rclone writes a renewed login into it. Whoever has the file can use your
+drive. Then run `pulih check`.
+
+**Good to know**
+
+- **Google Drive needs your own client ID.** The one built into rclone is being switched off.
+  [Create one](https://rclone.org/drive/#making-your-own-client-id), and set its app to "In
+  production": in "Testing", Google ends the login after 7 days.
+- Use it as a second place, next to S3 or another server. A login can end, for example after a new
+  password, and there is no [object lock](security.md#object-lock). When it ends, you are told. To sign
+  in again, use the command above with `config reconnect gdrive:` instead of `config`.
+- Many services move deleted files to a trash that still counts. For Google Drive, `use_trash = false`
+  in the configuration of rclone deletes them at once.
+- Google's service accounts have no space of their own. They need a shared drive.
+
 ## Schedule
 
 `schedule` is a cron expression of five fields, in `timezone`. `manual` means only when you run

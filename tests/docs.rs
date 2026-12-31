@@ -19,7 +19,7 @@ fn configuration_examples() {
         include_str!("../docs/server.md"),
     ];
     let blocks: Vec<&str> = all.into_iter().flat_map(blocks).collect();
-    assert_eq!(blocks.len(), 16);
+    assert_eq!(blocks.len(), 17);
     for block in blocks {
         // Files with secrets do not exist here.
         let block = block.replace("${file:/run/secrets/", "${");
