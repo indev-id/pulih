@@ -288,7 +288,8 @@ drive. Then run `pulih check`.
 
 **Good to know**
 
-- **Google Drive needs your own client ID.** The one built into rclone is being switched off.
+- **Google Drive needs your own client ID.** The one built into rclone is being switched off, and
+  until then it is slow and often refuses to work, because everybody shares its limits.
   [Create one](https://rclone.org/drive/#making-your-own-client-id), and set its app to "In
   production": in "Testing", Google ends the login after 7 days.
 - Use it as a second place, next to S3 or another server. A login can end, for example after a new
